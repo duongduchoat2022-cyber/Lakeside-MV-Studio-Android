@@ -1,0 +1,28 @@
+plugins { id 'com.android.application' }
+
+android {
+    namespace 'vn.lakeside.mvstudio'
+    compileSdk 35
+    defaultConfig {
+        applicationId 'vn.lakeside.mvstudio'
+        minSdk 29
+        targetSdk 35
+        versionCode 1
+        versionName '0.1-alpha'
+        ndk { abiFilters 'arm64-v8a' }
+    }
+    compileOptions {
+        sourceCompatibility JavaVersion.VERSION_17
+        targetCompatibility JavaVersion.VERSION_17
+    }
+    packaging { jniLibs { useLegacyPackaging = true } }
+}
+
+// NOTICE: Community-maintained FFmpeg 9.0.2 Android bundle, arm64 only, GPLv3+.
+// Upstream official FFmpegKitNext requires building its AAR locally.
+// Verify GPL distribution obligations before releasing the APK.
+dependencies {
+    implementation 'io.github.pisces312:ffmpeg-kit-next:9.0.2'
+    // Third-party AAR POM lacks a kotlin-stdlib runtime dependency.
+    implementation 'org.jetbrains.kotlin:kotlin-stdlib:2.2.21'
+}
