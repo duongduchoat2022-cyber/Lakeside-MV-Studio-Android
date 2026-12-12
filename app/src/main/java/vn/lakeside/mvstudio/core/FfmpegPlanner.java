@@ -106,6 +106,115 @@ public final class FfmpegPlanner {
         encode(a,dest,wanted);
         return j;
     }
+
+    /**
+     * Optimized MV path: encode ONE seamless visual cycle, then stream-loop/copy it
+     * while muxing the untouched-tempo source MP3. Only one video source decoder
+     * per selected clip is needed, rather than N decoders per full song.
+     *
+     * Within a cycle each source contributes clip[1s .. end-1s], followed by a
+     * one-second dissolve from its tail into the next clip's first second.
+     * The final dissolve reaches the initial frame of clip 0 at t=1s, so the
+     * next cycle begins with the same image. This avoids a hard seam.
+     */
+    public static Job seamlessCycle(List<Clip> chosen,int aspect,String logo,String dest){
+        if(chosen==null||chosen.isEmpty())throw new IllegalArgumentException("Thiếu clip nguồn.");
+        if(chosen.size()>40)throw new IllegalArgumentException("Tối đa 40 clip trong một chu kỳ.");
+        if(logo==null||logo.isEmpty())throw new IllegalArgumentException("Thiếu logo PNG gốc.");
+        int w=Aspect.width(aspect),h=Aspect.height(aspect);
+        Job j=new Job();j.name="FAST_SEAMLESS_CYCLE";j.width=w;j.height=h;
+        List<String>a=j.args,g=new ArrayList<>();
+        add(a,"-hide_banner","-nostdin","-y","-loglevel","error");
+        double seconds=0;
+        for(Clip c:chosen){
+            if(c.path==null||c.width<=0||c.height<=0||c.duration<=0)
+                throw new IllegalArgumentException("Clip không hợp lệ.");
+            if(c.start<0||c.end>c.duration+0.05||c.end<=c.start||c.speed<0.2||c.speed>2)
+                throw new IllegalArgumentException("Sai thời gian hoặc tốc độ "+c.displayName);
+            if(c.played()<=2.1)throw new IllegalArgumentException("Clip phải dài hơn 2,1 giây sau giảm tốc.");
+            add(a,"-i",c.path);
+            seconds+=c.played()-1;
+        }
+        int logoIdx=chosen.size();
+        add(a,"-loop","1","-i",logo);
+        for(int i=0;i<chosen.size();i++){
+            Clip c=chosen.get(i);Geo d=new Geo(c,w,h);
+            String src="["+i+":v:0]trim=start="+n(c.start)+":duration="+n(c.end-c.start)
+                +",setpts=(PTS-STARTPTS)/"+n(c.speed)+",fps=30,"
+                +"tpad=stop_mode=clone:stop_duration=0.2,"
+                +"trim=duration="+n(c.played())+",setpts=PTS-STARTPTS,";
+            if(c.zoomPercent>=100){
+                g.add(src+"scale="+d.fw+":"+d.fh+":flags=lanczos,"
+                    +"crop="+w+":"+h+":"+(-d.px)+":"+(-d.py)+":exact=1,"
+                    +"setsar=1,format=yuv420p,fps=30[prepared"+i+"]");
+            }else{
+                g.add(src+"split=2[fg"+i+"][bgin"+i+"]");
+                g.add("[bgin"+i+"]scale="+w+":"+h+
+                    ":force_original_aspect_ratio=increase,crop="+w+":"+h+
+                    ",gblur=sigma=12,format=yuv420p[bg"+i+"]");
+                g.add("[fg"+i+"]scale="+d.fw+":"+d.fh+
+                    ",format=yuv420p[fgdone"+i+"]");
+                g.add("[bg"+i+"][fgdone"+i+"]overlay="+d.px+":"+d.py+
+                    ":format=auto,format=yuv420p,setsar=1,fps=30[prepared"+i+"]");
+            }
+            double played=c.played();
+            g.add("[prepared"+i+"]split=3[mainraw"+i+"][tailraw"+i+"][headraw"+i+"]");
+            g.add("[mainraw"+i+"]trim=start=1:duration="+n(played-2)+
+                ",setpts=PTS-STARTPTS,fps=30[main"+i+"]");
+            g.add("[tailraw"+i+"]trim=start="+n(played-1)+
+                ":duration=1,setpts=PTS-STARTPTS,fps=30[tail"+i+"]");
+            g.add("[headraw"+i+"]trim=start=0:duration=1,"+
+                "setpts=PTS-STARTPTS,fps=30[head"+i+"]");
+        }
+        for(int i=0;i<chosen.size();i++){
+            int next=(i+1)%chosen.size();
+            g.add("[tail"+i+"][head"+next+"]xfade=transition=fade:"+
+                "duration=1:offset=0[fade"+i+"]");
+        }
+        StringBuilder concat=new StringBuilder();
+        for(int i=0;i<chosen.size();i++)
+            concat.append("[main").append(i).append("][fade").append(i).append("]");
+        g.add(concat+"concat=n="+(chosen.size()*2)+":v=1:a=0[cycle]");
+        Clip first=chosen.get(0);
+        double pct=aspect==Aspect.H?first.logoPctH:first.logoPctV;
+        int logoSize=Math.max(16,Math.min(w/3,(int)Math.round(w*pct/100.0)));
+        int lx=aspect==Aspect.H?first.logoXH:first.logoXV;
+        int ly=aspect==Aspect.H?first.logoYH:first.logoYV;
+        lx=Math.max(0,Math.min(w-logoSize,lx));
+        ly=Math.max(0,Math.min(h-logoSize,ly));
+        g.add("["+logoIdx+":v]scale="+logoSize+":"+logoSize+",format=rgba[logo]");
+        g.add("[cycle][logo]overlay="+lx+":"+ly+
+            ":shortest=1:format=auto,format=yuv420p[vout]");
+        j.graph=String.join(";\n",g);
+        j.seconds=seconds;
+        add(a,"-filter_complex",j.graph,
+            "-map","[vout]","-an","-t",n(seconds),
+            "-c:v","libx264","-preset","veryfast","-pix_fmt","yuv420p",
+            "-r","30","-fps_mode","cfr","-g","30","-keyint_min","30",
+            "-sc_threshold","0","-b:v","9.8M","-minrate","9.8M",
+            "-maxrate","9.8M","-bufsize","3M","-x264-params",
+            "nal-hrd=cbr:filler=1:force-cfr=1",
+            "-movflags","+faststart","-f","mp4",dest);
+        return j;
+    }
+    public static Job muxSeamlessCycle(Song song,int aspect,String cycle,String dest,
+                                       double start,double length){
+        if(song==null||song.path==null||song.duration<=0)
+            throw new IllegalArgumentException("Thiếu MP3.");
+        if(start<0||start>=song.duration)
+            throw new IllegalArgumentException("Thời điểm bắt đầu nhạc không hợp lệ.");
+        double wanted=length>0?Math.min(length,song.duration-start):song.duration-start;
+        Job j=new Job();j.name="FAST_MV_MUX";j.seconds=wanted;
+        j.width=Aspect.width(aspect);j.height=Aspect.height(aspect);
+        add(j.args,"-hide_banner","-nostdin","-y","-loglevel","error",
+            "-stream_loop","-1","-i",cycle,
+            "-ss",n(start),"-i",song.path,
+            "-t",n(wanted),"-map","0:v:0","-map","1:a:0",
+            "-c:v","copy","-c:a","aac","-b:a","256k",
+            "-ar","48000","-ac","2","-movflags","+faststart",
+            "-f","mp4",dest);
+        return j;
+    }
     /**
      * Keeps the original MV audio; audio follows the same 1s overlap as video.
      * The title images are optional transparent PNG overlays produced by Android Canvas.

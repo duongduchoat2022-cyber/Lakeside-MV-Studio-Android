@@ -12,20 +12,36 @@ import java.util.*;
 import vn.lakeside.mvstudio.core.MediaPlan;
 
 public final class FfmpegExecutor {
-    public interface Progress { void update(String text); }
+    /** Encoded presentation time reported by FFmpeg statistics, in seconds. */
+    public interface Progress { void update(double outputSeconds); }
     private volatile boolean cancelled;
     public void cancel(){cancelled=true; FFmpegKit.cancel();}
     public void reset(){cancelled=false;}
     public boolean cancelled(){return cancelled;}
     public String run(String[] args) throws Exception {
+        return runWithProgress(args,null);
+    }
+    /** Use the FFmpegKit statistics callback, not a simulated percent. */
+    public String runWithProgress(String[] args,Progress progress) throws Exception {
         if(cancelled)throw new IOException("Đã hủy.");
-        FFmpegSession sess=FFmpegKit.executeWithArguments(args);
+        final java.util.concurrent.CountDownLatch latch=new java.util.concurrent.CountDownLatch(1);
+        final java.util.concurrent.atomic.AtomicReference<FFmpegSession> ref=
+            new java.util.concurrent.atomic.AtomicReference<>();
+        FFmpegKit.executeWithArgumentsAsync(args,
+            session->{ref.set(session);latch.countDown();},
+            log->{},
+            statistics->{
+                if(progress!=null)progress.update(Math.max(0,statistics.getTime())/1000.0);
+            });
+        latch.await();
+        FFmpegSession sess=ref.get();
+        if(sess==null)throw new IOException("FFmpeg không trả về kết quả.");
+        if(cancelled)throw new IOException("Đã hủy.");
         if(!ReturnCode.isSuccess(sess.getReturnCode())){
             String s=sess.getAllLogsAsString();
             if(s==null||s.isEmpty())s=sess.getOutput();
             throw new IOException("FFmpeg lỗi "+sess.getReturnCode()+":\n"+tail(s,5000));
         }
-        if(cancelled)throw new IOException("Đã hủy.");
         return sess.getAllLogsAsString();
     }
     public JSONObject probe(String path)throws Exception{

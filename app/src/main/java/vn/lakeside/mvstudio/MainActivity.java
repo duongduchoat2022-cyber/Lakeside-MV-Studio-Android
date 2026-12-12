@@ -4,11 +4,17 @@ import android.app.*;
 import android.content.*;
 import android.graphics.Color;
 import android.graphics.Bitmap;
+import android.graphics.BitmapFactory;
+import android.graphics.Canvas;
+import android.graphics.Paint;
+import android.graphics.RectF;
 import android.graphics.drawable.GradientDrawable;
 import android.net.Uri;
 import android.database.Cursor;
 import android.provider.MediaStore;
 import android.os.*;
+import android.window.OnBackInvokedCallback;
+import android.window.OnBackInvokedDispatcher;
 import android.text.*;
 import android.view.*;
 import android.widget.*;
@@ -31,6 +37,16 @@ public class MainActivity extends Activity {
     private final ArrayList<Clip> videos=new ArrayList<>();
     private final ArrayList<Entry> collection=new ArrayList<>();
     private final LinkedHashSet<String> selectedPaths=new LinkedHashSet<>();
+    private final LinkedHashMap<String,String> songPairs=new LinkedHashMap<>();
+    private ProgressBar exportProgress;
+    private TextView exportProgressText;
+    private long exportBeganAt=0L;
+    private int completedJobs=0,plannedJobs=0;
+    private volatile int progressPercent=0;
+    private volatile String progressState="Đang chuẩn bị...";
+    private Bitmap logoPreviewCache;
+    private String logoPreviewCachePath="";
+    private boolean internalBackRegistered=false;
     private final ExecutorService worker=Executors.newSingleThreadExecutor();
     private PhoneStorage storage;
     private final FfmpegExecutor ff=new FfmpegExecutor();
@@ -38,7 +54,7 @@ public class MainActivity extends Activity {
     private String screen="HOME",logoPath="",lastSavedUri="";
     private int songIndex=0,ratioMode=0,choiceWhat=0,selectedCollection=0;
     private int shortSeconds=20,shortStart=0;
-    private boolean working=false;
+    private volatile boolean working=false;
     private final int BLUE=Color.rgb(11,104,222), DARK=Color.rgb(17,36,70);
     private final int LIGHT=Color.rgb(239,245,255);
 
@@ -46,10 +62,40 @@ public class MainActivity extends Activity {
         super.onCreate(b);
         storage=new PhoneStorage(this);
         restore();
+        // Android 13+ gesture Back must be registered explicitly for targetSdk 35.
+        if(Build.VERSION.SDK_INT>=33) {
+            getOnBackInvokedDispatcher().registerOnBackInvokedCallback(
+                OnBackInvokedDispatcher.PRIORITY_DEFAULT, new OnBackInvokedCallback() {
+                    @Override public void onBackInvoked(){runOnUiThread(()->navigateBack());}
+                });
+            internalBackRegistered=true;
+        }
         render("HOME");
     }
     @Override protected void onDestroy(){
+        if(working)ff.cancel();
         super.onDestroy();worker.shutdownNow();
+        if(logoPreviewCache!=null&&!logoPreviewCache.isRecycled())logoPreviewCache.recycle();
+    }
+    @Override public void onBackPressed(){
+        // Fallback for Android 10–12. The callback above handles Android 13+ gestures.
+        navigateBack();
+    }
+    private void navigateBack(){
+        if(working){
+            new AlertDialog.Builder(this).setTitle("MV đang được xuất")
+                .setMessage("Anh muốn tiếp tục xuất hay hủy? Quay lại không tự làm mất tiến trình.")
+                .setPositiveButton("Tiếp tục xuất",(d,w)->{})
+                .setNegativeButton("Hủy xuất",(d,w)->{ff.cancel();say("Đang hủy xuất và dọn file tạm...");})
+                .show();
+            return;
+        }
+        String backDestination=NavigationPolicy.back(screen);
+        if(backDestination.equals("EXIT_CONFIRM")){
+            new AlertDialog.Builder(this).setTitle("Thoát Lakeside MV Studio?")
+                .setNegativeButton("Ở lại",null)
+                .setPositiveButton("Thoát",(d,w)->finish()).show();
+        }else render(backDestination);
     }
     private int dp(float x){return (int)(getResources().getDisplayMetrics().density*x+0.5f);}
     private GradientDrawable bg(int color,int radius){
@@ -77,7 +123,7 @@ public class MainActivity extends Activity {
         Button b=new Button(this);b.setAllCaps(false);b.setText(label);
         b.setTextColor(primary?Color.WHITE:BLUE);
         b.setTextSize(14);b.setBackground(bg(primary?BLUE:LIGHT,12));
-        b.setOnClickListener(v->{if(working&&!label.equals("HỦY XUẤT")){toast("Đang xuất, hãy chờ hoàn tất hoặc hủy");return;}callback.run();});
+        b.setOnClickListener(v->{if(working&&!label.equals("HỦY XUẤT")&&!label.startsWith("❮")){toast("Đang xuất, hãy chờ hoàn tất hoặc hủy");return;}callback.run();});
         return b;
     }
     private void action(String label,Runnable r){
@@ -103,16 +149,22 @@ public class MainActivity extends Activity {
         base=vertical();base.setPadding(dp(12),dp(14),dp(12),dp(12));
         base.setBackgroundColor(0xfff5f8fd);sv.addView(base);
         LinearLayout header=row();
-        if(!target.equals("HOME"))header.addView(btn("‹",()->render("HOME"),false),
-            new LinearLayout.LayoutParams(dp(48),dp(45)));
+        if(!target.equals("HOME")) {
+            Button back=btn("❮  Quay lại",this::navigateBack,false);
+            back.setTextSize(17);back.setTypeface(null,1);
+            back.setContentDescription("Quay lại màn hình trước");
+            back.setMinHeight(dp(56));
+            header.addView(back,new LinearLayout.LayoutParams(dp(124),dp(56)));
+        }
         TextView title=text(target.equals("HOME")?"Lakeside MV Studio":
-            target.equals("MUSIC")?"Tạo MV":target.equals("TIMELINE")?"Cắt clip & Timeline":
+            target.equals("PAIRS")?"Ghép từng cặp MP3 – MP4":target.equals("MUSIC")?"Dựng một MV":target.equals("TIMELINE")?"Cắt clip & Timeline":
             target.equals("SHORT")?"Tạo Shorts":target.equals("CHOICE")?"Ghép theo lựa chọn":
             target.equals("COLLECTION")?"Nối nhiều MV":target.equals("FILES")?"Thư viện":"Cài đặt",23,true);
         header.addView(title,new LinearLayout.LayoutParams(0,-2,1));
         base.addView(header);
         page=vertical();base.addView(page);
         switch(target){
+            case "PAIRS":showPairs();break;
             case "MUSIC":showMusic();break;
             case "TIMELINE":showTimeline();break;
             case "SHORT":showShorts();break;
@@ -126,6 +178,11 @@ public class MainActivity extends Activity {
             +" · Collection "+collection.size(),12,false);
         status.setTextColor(0xff4c6286);base.addView(status);
         if(working){
+            exportProgress=new ProgressBar(this,null,android.R.attr.progressBarStyleHorizontal);
+            exportProgress.setMax(100);exportProgress.setProgress(progressPercent);
+            base.addView(exportProgress,new LinearLayout.LayoutParams(-1,dp(18)));
+            exportProgressText=text(progressState,14,true);
+            base.addView(exportProgressText);
             Button cancel=btn("HỦY XUẤT",()->{ff.cancel();say("Đã gửi lệnh hủy, đang dọn file tạm");},false);
             base.addView(cancel);
         }
@@ -135,11 +192,12 @@ public class MainActivity extends Activity {
     private void showHome(){
         small("Dựng MV nhanh · giữ nguyên tiêu chuẩn 10 Mbps / AAC 256k / 30fps.");
         label("Chọn chức năng");
-        action("🎬  Tạo MV",()->render("MUSIC"));
-        action("✂  Cắt clip & Timeline",()->render("TIMELINE"));
-        action("▶  Tạo Shorts tự động",()->render("SHORT"));
-        action("☑  Ghép theo lựa chọn",()->render("CHOICE"));
-        action("▣  Nối nhiều MV",()->render("COLLECTION"));
+        action("①  GHÉP MP3 – MP4 THEO TỪNG CẶP",()->render("PAIRS"));
+        action("②  Dựng một MV",()->render("MUSIC"));
+        action("③  Một MP3 – Nhiều MV riêng",()->render("CHOICE"));
+        action("④  Nối nhiều MV (Collection)",()->render("COLLECTION"));
+        action("⑤  Tạo Shorts",()->render("SHORT"));
+        action("⑥  Chỉnh sửa clip",()->render("TIMELINE"));
         action("▤  Thư viện video đã xuất",()->render("FILES"));
         action("⚙  Cài đặt và kiểm tra FFmpeg",()->render("SETTINGS"));
         small("Giao diện bản Android 0.1 alpha. Các chức năng xử lý sử dụng lõi FFmpeg 9.0.2 riêng cho Android.");
@@ -190,6 +248,7 @@ public class MainActivity extends Activity {
                     ok++;
                 }catch(Exception e){err+=storage.name(uri)+": "+e.getMessage()+"\n";}
             }
+            ensureDefaultPairs();
             persist();final String issue=err,rest=keepScreen;final int imported=ok;
             runOnUiThread(()->{render(rest);toast("Đã nhập "+imported+" tệp."+(
                 issue.isEmpty()?"":"\nCó lỗi:\n"+issue.substring(0,Math.min(300,issue.length()))));});
@@ -220,6 +279,7 @@ public class MainActivity extends Activity {
             page.addView(btn("XÓA MP3 ĐANG CHỌN",()->{
                 if(songs.isEmpty())return;
                 Song removed=songs.remove(Math.min(songIndex,songs.size()-1));
+                songPairs.remove(removed.path);
                 new File(removed.path).delete();
                 songIndex=Math.max(0,Math.min(songIndex,songs.size()-1));
                 persist();render(screen);
@@ -240,6 +300,8 @@ public class MainActivity extends Activity {
                 rr.addView(btn("Sửa",()->clipDialog(c),false));
                 rr.addView(btn("×",()->{
                     selectedPaths.remove(c.path);videos.remove(c);
+                    for(Map.Entry<String,String> e:songPairs.entrySet())
+                        if(c.path.equals(e.getValue()))e.setValue("");
                     new File(c.path).delete();
                     persist();render(screen);
                 },false));
@@ -260,12 +322,118 @@ public class MainActivity extends Activity {
         for(Clip c:videos)if(selectedPaths.contains(c.path))a.add(c);
         return a;
     }
+
+    /** Pairing is explicit and persisted. Never silently reuse the last MP4. */
+    private void ensureDefaultPairs(){
+        PairingPolicy.fillDefaults(songs,videos,songPairs);
+    }
+    private Clip clipForSong(Song song){
+        String path=songPairs.get(song.path);
+        if(path==null)return null;
+        for(Clip c:videos)if(path.equals(c.path))return c;
+        return null;
+    }
+    private void moveSong(int from,int delta){
+        int to=from+delta;
+        if(to<0||to>=songs.size())return;
+        Collections.swap(songs,from,to);
+        persist();render("PAIRS");
+    }
+    private String checkPairs(){
+        String issue=PairingPolicy.validate(songs,videos,songPairs);
+        if(issue!=null)return issue;
+        if(logoPath.isEmpty()||!new File(logoPath).isFile())
+            return "Chưa có logo Lakeside PNG gốc.";
+        return null;
+    }
+    private void showPairs(){
+        small("Chức năng chính: mỗi MP3 ghép với đúng một MP4. Có thể đổi từng cặp trước khi xuất.");
+        LinearLayout sources=vertical();
+        sources.addView(btn("＋ NẠP / THÊM MP3",()->openPicker(PICK_SONG,"audio/*",true),false));
+        sources.addView(btn("＋ NẠP / THÊM MP4",()->openPicker(PICK_VIDEO,"video/*",true),false));
+        sources.addView(btn("Logo gốc: "+(logoPath.isEmpty()?"CHƯA CHỌN":
+            new File(logoPath).getName()),()->openPicker(PICK_LOGO,"image/png",false),false));
+        section(sources);
+        if(!videos.isEmpty()) {
+            ensureDefaultPairs();
+            label("Kiểm tra từng cặp");
+            for(int i=0;i<songs.size();i++){
+                final int rowIndex=i;
+                Song song=songs.get(i);
+                LinearLayout panel=vertical();
+                panel.addView(text(String.format(Locale.US,"CẶP %02d · MP3",i+1),16,true));
+                panel.addView(text(song.displayName,15,false));
+                panel.addView(text("Chọn clip MP4 tương ứng:",14,false));
+                Spinner select=new Spinner(this);
+                String[] options=new String[videos.size()+1];
+                options[0]="— CHƯA GHÉP CLIP —";
+                int pos=0;
+                for(int v=0;v<videos.size();v++){
+                    options[v+1]=videos.get(v).displayName;
+                    if(videos.get(v).path.equals(songPairs.get(song.path)))pos=v+1;
+                }
+                select.setAdapter(new ArrayAdapter<>(this,android.R.layout.simple_spinner_dropdown_item,options));
+                select.setSelection(pos);
+                panel.addView(select);
+                Clip clip=clipForSong(song);
+                TextView clipInfo=text("",13,false);
+                Runnable updateClipInfo=()->{
+                    Clip attached=clipForSong(song);
+                    clipInfo.setText(attached==null?"CHƯA GHÉP MP4":
+                        String.format(Locale.US,"Tốc độ: %.2f× · Zoom: %d%% · Crop X: %.0f%%",
+                            attached.speed,attached.zoomPercent,attached.cropX*100));
+                };
+                panel.addView(clipInfo);
+                updateClipInfo.run();
+                select.setOnItemSelectedListener(new android.widget.AdapterView.OnItemSelectedListener(){
+                    public void onNothingSelected(android.widget.AdapterView<?>p){}
+                    public void onItemSelected(android.widget.AdapterView<?>p,View v,int selected,long id){
+                        songPairs.put(song.path,selected==0?"":videos.get(selected-1).path);
+                        updateClipInfo.run();persist();
+                    }
+                });
+                LinearLayout actions=row();
+                addHalf(actions,btn("✎ Sửa hình / logo",()->{
+                    Clip c=clipForSong(song);
+                    if(c==null){toast("Chọn clip MP4 trước.");return;}
+                    clipDialog(c);
+                },false));
+                addHalf(actions,btn("▲ Lên",()->moveSong(rowIndex,-1),false));
+                addHalf(actions,btn("▼ Xuống",()->moveSong(rowIndex,1),false));
+                panel.addView(actions);
+                section(panel);
+            }
+        }
+        showRatio();
+        action("KIỂM TRA CẶP & XUẤT MV",()->confirmPairs());
+        String issue=checkPairs();
+        if(issue!=null)small("Chưa thể xuất: "+issue);
+        else small("Đã có đủ "+songs.size()+" cặp riêng biệt. Kiểm tra bảng xác nhận trước khi xuất.");
+    }
+    private void confirmPairs(){
+        String issue=checkPairs();
+        if(issue!=null){new AlertDialog.Builder(this).setTitle("Cần sửa danh sách cặp")
+            .setMessage(issue).setPositiveButton("Đã hiểu",null).show();return;}
+        StringBuilder sb=new StringBuilder();
+        for(int i=0;i<songs.size();i++){
+            Song s=songs.get(i);Clip c=clipForSong(s);
+            sb.append(String.format(Locale.US,"%02d",i+1)).append(". ")
+                .append(s.displayName).append("\n      ↳ ")
+                .append(c.displayName).append("\n\n");
+        }
+        sb.append("Tỷ lệ: ").append(ratioMode==0?"16:9":ratioMode==1?"9:16":"Cả hai");
+        sb.append("\nTổng số file xuất: ").append(songs.size()*(ratioMode==2?2:1));
+        new AlertDialog.Builder(this).setTitle("XÁC NHẬN CẶP MP3 ↔ MP4")
+            .setMessage(sb.toString())
+            .setNegativeButton("Sửa lại",null)
+            .setPositiveButton("XUẤT HÀNG LOẠT",(d,w)->startExport("BATCH")).show();
+    }
     private void showMusic(){
         small("1 MP3 + 1 hoặc nhiều MP4; phát chậm clip và lặp hình đến hết bài.");
         inputSources(true,true);showRatio();
-        action("Xem trước clip nguồn",()->previewSelected());
+        action("Xem video nguồn (chưa áp dụng crop/logo)",()->previewSelected());
         action("XUẤT MV",()->startExport("MUSIC"));
-        action("Xuất hàng loạt theo cặp MP3 ↔ MP4",()->startExport("BATCH"));
+        small("Để ghép nhiều cặp riêng biệt, chọn chức năng đầu tiên tại Trang chủ.");
         small("MP3 gốc không đổi tốc độ. Tiếng trong clip nguồn bị loại bỏ hoàn toàn.");
     }
     private void showTimeline(){
@@ -435,87 +603,203 @@ public class MainActivity extends Activity {
         vv.setVideoPath(a.get(0).path);
         vv.setMediaController(new MediaController(this));vv.start();
     }
+
+    /**
+     * Draw crop and the *original* approved logo onto an actual video frame.
+     * Geometry mirrors FfmpegPlanner.Geo including fixed cropX and output-relative logo.
+     */
+    private void drawClipPreview(ImageView view,Bitmap frame,Clip clip,int aspect,
+                                 double cropX,int zoom,double logoPct,int logoX,int logoY){
+        if(frame==null)return;
+        int pw=aspect==Aspect.H?640:360,ph=aspect==Aspect.H?360:640;
+        Bitmap result=Bitmap.createBitmap(pw,ph,Bitmap.Config.ARGB_8888);
+        Canvas canvas=new Canvas(result);canvas.drawColor(Color.BLACK);
+        Paint paint=new Paint(Paint.ANTI_ALIAS_FLAG|Paint.FILTER_BITMAP_FLAG);
+        int sw=frame.getWidth(),sh=frame.getHeight();
+        double multiplier=Math.max((double)pw/sw,(double)ph/sh)*zoom/100.0;
+        float fw=(float)(sw*multiplier),fh=(float)(sh*multiplier);
+        if(zoom<100){
+            // Low-resolution enlargement approximates the blurred-fill preview.
+            float backgroundScale=(float)Math.max((double)pw/sw,(double)ph/sh);
+            float bw=sw*backgroundScale,bh=sh*backgroundScale;
+            canvas.drawBitmap(frame,null,new RectF((pw-bw)/2,(ph-bh)/2,
+                (pw+bw)/2,(ph+bh)/2),paint);
+            canvas.drawColor(0x44000000);
+        }
+        float left=zoom>=100?(pw-fw)*(float)cropX:(pw-fw)/2;
+        float top=zoom>=100?(ph-fh)*(float)clip.cropY:(ph-fh)/2;
+        canvas.drawBitmap(frame,null,new RectF(left,top,left+fw,top+fh),paint);
+        if(!logoPath.isEmpty()){
+            if(logoPreviewCache==null||!logoPath.equals(logoPreviewCachePath)){
+                if(logoPreviewCache!=null&&!logoPreviewCache.isRecycled())logoPreviewCache.recycle();
+                logoPreviewCache=BitmapFactory.decodeFile(logoPath);
+                logoPreviewCachePath=logoPath;
+            }
+            Bitmap logo=logoPreviewCache;
+            if(logo!=null){
+                int dw=Aspect.width(aspect),dh=Aspect.height(aspect);
+                float side=(float)(pw*logoPct/100.0);
+                float x=(float)logoX*pw/dw,y=(float)logoY*ph/dh;
+                canvas.drawBitmap(logo,null,new RectF(x,y,x+side,y+side),paint);
+            }
+        }
+        view.setImageBitmap(result);
+    }
+    private static double numeric(EditText e,double fallback){
+        try{return Double.parseDouble(e.getText().toString().replace(',','.'));}
+        catch(Exception ex){return fallback;}
+    }
     private void clipDialog(Clip c){
-        LinearLayout l=vertical();l.setPadding(dp(14),dp(14),dp(14),dp(14));
-        l.addView(text(c.displayName,18,true));
-        ImageView cropPreview=new ImageView(this);
-        cropPreview.setBackground(bg(0xff151925,12));
-        cropPreview.setScaleType(ImageView.ScaleType.FIT_CENTER);
-        l.addView(cropPreview,new LinearLayout.LayoutParams(-1,dp(215)));
-        l.addView(text("Xem crop theo X (khung crop cố định suốt toàn MV)",12,false));
+        ScrollView scroll=new ScrollView(this);
+        LinearLayout l=vertical();l.setPadding(dp(16),dp(8),dp(16),dp(8));
+        scroll.addView(l);
+        l.addView(text(c.displayName+" – Chỉnh ảnh & logo",18,true));
+        l.addView(text("Chạm/kéo trên ảnh để di chuyển logo. Crop luôn cố định trong MV.",13,false));
+        ImageView image=new ImageView(this);
+        image.setScaleType(ImageView.ScaleType.FIT_CENTER);
+        image.setBackground(bg(0xff131a2b,12));
+        image.setContentDescription("Xem trước crop, zoom và logo thực từ clip nguồn");
+        l.addView(image,new LinearLayout.LayoutParams(-1,dp(270)));
+        TextView frameLabel=text("Đang lấy khung hình thực...",13,false);l.addView(frameLabel);
+        SeekBar frameSeek=new SeekBar(this);frameSeek.setMax(4);frameSeek.setProgress(0);
+        l.addView(frameSeek);
+        l.addView(text("Xem nhiều thời điểm: 0% · 25% · 50% · 75% · 100% clip",12,false));
+        l.addView(text("Xem theo tỷ lệ xuất",14,true));
+        LinearLayout ratioRow=row();l.addView(ratioRow);
+        final int[] asp={ratioMode==0?Aspect.H:Aspect.V};
+        Button h=btn("16:9 NGANG",()->{},false),v=btn("9:16 DỌC",()->{},false);
+        addHalf(ratioRow,h);addHalf(ratioRow,v);
         EditText start=edit(String.format(Locale.US,"%.2f",c.start),true);
         EditText end=edit(String.format(Locale.US,"%.2f",c.end),true);
         EditText speed=edit(String.format(Locale.US,"%.2f",c.speed),true);
         l.addView(text("Bắt đầu (giây)",14,false));l.addView(start);
         l.addView(text("Kết thúc (giây)",14,false));l.addView(end);
-        l.addView(text("Tốc độ (0.2–2.0)",14,false));l.addView(speed);
-        l.addView(text("Vị trí crop X cố định (trái ↔ phải)",14,false));
-        SeekBar slider=new SeekBar(this);slider.setMax(1000);
-        slider.setProgress((int)Math.round(c.cropX*1000));l.addView(slider);
-        l.addView(text("Zoom: 100% là lấp đầy; dưới 100% sử dụng nền mờ",14,false));
-        SeekBar zoom=new SeekBar(this);zoom.setMax(130);zoom.setProgress(c.zoomPercent-50);l.addView(zoom);
-        boolean portraitLayout=ratioMode!=0;
-        l.addView(text("Logo Lakeside (kích thước %, X, Y theo khung xuất)",14,false));
-        EditText logoSize=edit(String.format(Locale.US,"%.1f",
-            portraitLayout?c.logoPctV:c.logoPctH),true);
-        EditText logoX=edit(Integer.toString(portraitLayout?c.logoXV:c.logoXH),true);
-        EditText logoY=edit(Integer.toString(portraitLayout?c.logoYV:c.logoYH),true);
-        LinearLayout logoRow=row();
+        l.addView(text("Tốc độ hình – mặc định 0,5× (không thay đổi MP3)",14,true));l.addView(speed);
+        l.addView(text("Crop X cố định: trái ↔ phải",14,true));
+        SeekBar crop=new SeekBar(this);crop.setMax(1000);
+        crop.setProgress((int)Math.round(c.cropX*1000));l.addView(crop);
+        Button center=btn("CĂN GIỮA KHUNG HÌNH",()->crop.setProgress(500),false);l.addView(center);
+        l.addView(text("Zoom (%) – mặc định 100%",14,true));
+        SeekBar zoom=new SeekBar(this);zoom.setMax(130);
+        zoom.setProgress(c.zoomPercent-50);l.addView(zoom);
+        TextView zoomText=text("Zoom "+c.zoomPercent+"% · Crop X "+(int)(c.cropX*100)+"%",13,false);
+        l.addView(zoomText);
+        l.addView(text("Logo Lakeside – kích thước (%) và tọa độ X, Y",14,true));
+        EditText logoSize=edit("",true),logoX=edit("",true),logoY=edit("",true);
+        LinearLayout logoRow=row();l.addView(logoRow);
         logoRow.addView(logoSize,new LinearLayout.LayoutParams(0,-2,1));
         logoRow.addView(logoX,new LinearLayout.LayoutParams(0,-2,1));
         logoRow.addView(logoY,new LinearLayout.LayoutParams(0,-2,1));
-        l.addView(logoRow);
-        l.addView(text("Ba ô: % kích thước · X · Y. Logo đứng yên toàn bộ MV.",12,false));
-        try{
-            MediaMetadataRetriever mmr=new MediaMetadataRetriever();
-            mmr.setDataSource(c.path);
-            Bitmap frame=mmr.getFrameAtTime(1_000_000L,MediaMetadataRetriever.OPTION_CLOSEST_SYNC);
-            mmr.release();
+        l.addView(text("Ba ô: kích thước % | X (px) | Y (px). X/Y tính theo khung hình xuất.",12,false));
+        final double[] sizes={c.logoPctH,c.logoPctV};
+        final int[] xs={c.logoXH,c.logoXV},ys={c.logoYH,c.logoYV};
+        final Bitmap[] frames=new Bitmap[5];
+        final Runnable[] refresh={null};
+        Runnable saveFields=()->{
+            int ix=asp[0]==Aspect.H?0:1;
+            sizes[ix]=numeric(logoSize,sizes[ix]);
+            xs[ix]=(int)numeric(logoX,xs[ix]);ys[ix]=(int)numeric(logoY,ys[ix]);
+        };
+        Runnable loadFields=()->{
+            int ix=asp[0]==Aspect.H?0:1;
+            logoSize.setText(String.format(Locale.US,"%.1f",sizes[ix]));
+            logoX.setText(Integer.toString(xs[ix]));
+            logoY.setText(Integer.toString(ys[ix]));
+        };
+        refresh[0]=()->{
+            int pos=frameSeek.getProgress();
+            frameLabel.setText("Khung hình "+(pos*25)+"% thời lượng clip · "+
+                (asp[0]==Aspect.H?"16:9":"9:16"));
+            zoomText.setText("Zoom "+(zoom.getProgress()+50)+"% · Crop X "+
+                (int)(100*crop.getProgress()/1000.0)+"%");
+            Bitmap frame=frames[pos];
             if(frame!=null){
-                Runnable refresh=()->{
-                    int sw=frame.getWidth(),sh=frame.getHeight();
-                    boolean portrait=ratioMode!=0;
-                    double requested=portrait?9./16.:16./9.;
-                    double effectiveZoom=Math.max(1,(zoom.getProgress()+50)/100.0);
-                    int cw=Math.max(1,Math.min(sw,(int)Math.round(sh*requested/effectiveZoom)));
-                    int ch=Math.max(1,Math.min(sh,(int)Math.round(cw/requested)));
-                    // Force one fixed x coordinate for a source clip, not automated tracking.
-                    int left=Math.max(0,Math.min(sw-cw,(int)Math.round((sw-cw)*slider.getProgress()/1000.0)));
-                    int top=(sh-ch)/2;
-                    cropPreview.setImageBitmap(Bitmap.createBitmap(frame,left,top,cw,ch));
-                };
-                SeekBar.OnSeekBarChangeListener listener=new SeekBar.OnSeekBarChangeListener(){
-                    public void onProgressChanged(SeekBar b,int p,boolean fromUser){refresh.run();}
-                    public void onStartTrackingTouch(SeekBar b){}
-                    public void onStopTrackingTouch(SeekBar b){}
-                };
-                slider.setOnSeekBarChangeListener(listener);
-                zoom.setOnSeekBarChangeListener(listener);
-                refresh.run();
+                drawClipPreview(image,frame,c,asp[0],crop.getProgress()/1000.0,
+                    zoom.getProgress()+50,numeric(logoSize,6.0),
+                    (int)numeric(logoX,0),(int)numeric(logoY,0));
             }
-        }catch(Exception ex){cropPreview.setImageDrawable(null);}
-        AlertDialog dlg=new AlertDialog.Builder(this).setTitle("Thuộc tính clip").setView(l)
-            .setNegativeButton("Hủy",null).setPositiveButton("Áp dụng",(d,which)->{
+        };
+        loadFields.run();
+        h.setOnClickListener(v1->{saveFields.run();asp[0]=Aspect.H;loadFields.run();refresh[0].run();});
+        v.setOnClickListener(v1->{saveFields.run();asp[0]=Aspect.V;loadFields.run();refresh[0].run();});
+        SeekBar.OnSeekBarChangeListener listener=new SeekBar.OnSeekBarChangeListener(){
+            public void onProgressChanged(SeekBar b,int progress,boolean from){refresh[0].run();}
+            public void onStartTrackingTouch(SeekBar b){}
+            public void onStopTrackingTouch(SeekBar b){}
+        };
+        crop.setOnSeekBarChangeListener(listener);
+        zoom.setOnSeekBarChangeListener(listener);
+        frameSeek.setOnSeekBarChangeListener(listener);
+        TextWatcher watcher=new TextWatcher(){
+            public void beforeTextChanged(CharSequence s,int st,int c,int after){}
+            public void onTextChanged(CharSequence s,int st,int before,int count){refresh[0].run();}
+            public void afterTextChanged(Editable e){}
+        };
+        logoSize.addTextChangedListener(watcher);
+        logoX.addTextChangedListener(watcher);
+        logoY.addTextChangedListener(watcher);
+        image.setOnTouchListener((view,event)->{
+            if(event.getActionMasked()!=MotionEvent.ACTION_DOWN&&
+               event.getActionMasked()!=MotionEvent.ACTION_MOVE)return false;
+            view.getParent().requestDisallowInterceptTouchEvent(true);
+            int pw=asp[0]==Aspect.H?640:360,ph=asp[0]==Aspect.H?360:640;
+            float scale=Math.min((float)view.getWidth()/pw,(float)view.getHeight()/ph);
+            float offX=(view.getWidth()-pw*scale)/2f;
+            float offY=(view.getHeight()-ph*scale)/2f;
+            float localX=(event.getX()-offX)/scale,localY=(event.getY()-offY)/scale;
+            int dw=Aspect.width(asp[0]),dh=Aspect.height(asp[0]);
+            int size=(int)(dw*numeric(logoSize,6)/100.0);
+            int newX=(int)Math.max(0,Math.min(dw-size,localX*dw/pw-size/2f));
+            int newY=(int)Math.max(0,Math.min(dh-size,localY*dh/ph-size/2f));
+            logoX.setText(Integer.toString(newX));
+            logoY.setText(Integer.toString(newY));
+            return true;
+        });
+        AlertDialog dlg=new AlertDialog.Builder(this)
+            .setTitle("CHỈNH CLIP – XEM TRƯỚC THỰC")
+            .setView(scroll).setNegativeButton("Hủy",null)
+            .setPositiveButton("LƯU CHỈNH SỬA",null).create();
+        dlg.setOnShowListener(ignored->dlg.getButton(AlertDialog.BUTTON_POSITIVE)
+            .setOnClickListener(v1->{
                 try{
-                    double a=Double.parseDouble(start.getText().toString().replace(',','.'));
-                    double b=Double.parseDouble(end.getText().toString().replace(',','.'));
-                    double s=Double.parseDouble(speed.getText().toString().replace(',','.'));
-                    if(a<0||b>c.duration||b<=a||s<0.2||s>2||(b-a)/s<=2.1)
-                        throw new Exception("Start/End hoặc tốc độ không phù hợp.");
-                    c.start=a;c.end=b;c.speed=s;c.cropX=slider.getProgress()/1000.;
+                    saveFields.run();
+                    double a=numeric(start,-1),b=numeric(end,-1),sp=numeric(speed,-1);
+                    if(a<0||b>c.duration||b<=a||sp<0.2||sp>2||(b-a)/sp<=2.1)
+                        throw new Exception("Bắt đầu, kết thúc hoặc tốc độ không hợp lệ.");
+                    for(int ix=0;ix<2;ix++){
+                        int dw=ix==0?1920:1080,dh=ix==0?1080:1920;
+                        int side=(int)Math.round(dw*sizes[ix]/100);
+                        if(sizes[ix]<2||sizes[ix]>30||xs[ix]<0||ys[ix]<0||
+                            xs[ix]+side>dw||ys[ix]+side>dh)
+                            throw new Exception("Logo ngoài khung "+(ix==0?"16:9":"9:16"));
+                    }
+                    c.start=a;c.end=b;c.speed=sp;c.cropX=crop.getProgress()/1000.;
                     c.zoomPercent=zoom.getProgress()+50;
-                    double size=Double.parseDouble(logoSize.getText().toString().replace(',','.'));
-                    int posX=Integer.parseInt(logoX.getText().toString()),posY=Integer.parseInt(logoY.getText().toString());
-                    int dw=portraitLayout?1080:1920,dh=portraitLayout?1920:1080;
-                    int side=(int)Math.round(dw*size/100.0);
-                    if(size<2||size>30||posX<0||posY<0||posX+side>dw||posY+side>dh)
-                        throw new IllegalArgumentException("Logo không nằm hoàn toàn trong khung.");
-                    if(portraitLayout){c.logoPctV=size;c.logoXV=posX;c.logoYV=posY;}
-                    else{c.logoPctH=size;c.logoXH=posX;c.logoYH=posY;}
-                    persist();render(screen);
-                }catch(Exception ex){toast(ex.getMessage());}
-            }).create();
+                    c.logoPctH=sizes[0];c.logoPctV=sizes[1];
+                    c.logoXH=xs[0];c.logoYH=ys[0];c.logoXV=xs[1];c.logoYV=ys[1];
+                    persist();dlg.dismiss();render(screen);
+                }catch(Exception ex){new AlertDialog.Builder(this).setTitle("Chưa lưu")
+                    .setMessage(ex.getMessage()).setPositiveButton("Sửa lại",null).show();}
+            }));
         dlg.show();
+        // Read source frames asynchronously to keep editing UI responsive.
+        worker.execute(()->{
+            MediaMetadataRetriever mmr=new MediaMetadataRetriever();
+            try{
+                mmr.setDataSource(c.path);
+                for(int i=0;i<5;i++){
+                    long micros=(long)(Math.max(0.01,Math.min(c.duration-0.02,
+                        c.duration*(i*0.25)))*1_000_000L);
+                    Bitmap frame=mmr.getScaledFrameAtTime(
+                        micros,MediaMetadataRetriever.OPTION_CLOSEST,768,432);
+                    frames[i]=frame;
+                    runOnUiThread(()->{if(dlg.isShowing())refresh[0].run();});
+                }
+            }catch(Exception ex){
+                runOnUiThread(()->{if(dlg.isShowing())frameLabel.setText("Không đọc được khung hình: "+ex.getMessage());});
+            }finally{try{mmr.release();}catch(Exception ignored){}}
+        });
+        refresh[0].run();
     }
     private void showFiles(){
         label("Video đã xuất vào điện thoại");
@@ -555,10 +839,66 @@ public class MainActivity extends Activity {
             worker.execute(()->{try{String r=ff.preflight();toast(r);say(r);}
                 catch(Exception e){toast("Thiếu bộ xử lý: "+e.getMessage());}});
         });
+        action("XEM NHẬT KÝ LỖI XUẤT MV",()->showLastError());
         label("Nguyên tắc đầu ra");
         small("H.264 · 30 fps · yuv420p · video ~10 Mbps · AAC stereo 256 kbps. "+
              "Chỉ công khai video khi QA thành công và MediaStore đọc lại được file.");
         small("Lưu ý: libx264 dùng GPL. Phiên bản Android này đang ở mức alpha.");
+    }
+
+    private String elapsedLabel(long ms){
+        long seconds=Math.max(0,ms/1000);
+        return String.format(Locale.US,"%02d:%02d",seconds/60,seconds%60);
+    }
+    private void updateExportProgress(String stage,double finished,double total){
+        if(total<=0)return;
+        // Reserve the final 2 percent for file QA / persistent publication.
+        int pct=(int)Math.floor(98*Math.max(0,Math.min(1,finished/total)));
+        if(pct<progressPercent)pct=progressPercent;
+        progressPercent=pct;
+        long spent=SystemClock.elapsedRealtime()-exportBeganAt;
+        String remaining="Đang ước tính...";
+        if(pct>=3&&spent>2000){
+            long eta=Math.max(0,(long)(spent*(100.0/pct-1.0)));
+            remaining=elapsedLabel(eta);
+        }
+        progressState=stage+" · "+pct+"% · Đã chạy "+
+            elapsedLabel(spent)+" · Còn khoảng "+remaining;
+        runOnUiThread(()->{
+            if(exportProgress!=null)exportProgress.setProgress(progressPercent);
+            if(exportProgressText!=null)exportProgressText.setText(progressState);
+            if(status!=null)status.setText(stage);
+        });
+    }
+    private void runTracked(String[] command,String label,double duration,
+                            double doneWork,double totalWork)throws Exception{
+        runTracked(command,label,duration,duration,doneWork,totalWork);
+    }
+    private void runTracked(String[] command,String label,double duration,double stageWeight,
+                            double doneWork,double totalWork)throws Exception{
+        updateExportProgress(label,doneWork,totalWork);
+        final long[] lastUpdate={0};
+        ff.runWithProgress(command,seconds->{
+            long now=SystemClock.elapsedRealtime();
+            if(now-lastUpdate[0]<650&&seconds<duration) return;
+            lastUpdate[0]=now;
+            updateExportProgress(label,doneWork+
+                stageWeight*Math.min(1,Math.max(0,seconds)/duration),totalWork);
+        });
+        updateExportProgress(label,doneWork+stageWeight,totalWork);
+    }
+    private void showLastError(){
+        File log=new File(storage.privateDir(),"last_error.log");
+        String message="Chưa có nhật ký lỗi.";
+        if(log.isFile()){
+            try{
+                byte[] bytes=new byte[(int)Math.min(16000,log.length())];
+                try(FileInputStream in=new FileInputStream(log)){in.read(bytes);}
+                message=new String(bytes,java.nio.charset.StandardCharsets.UTF_8);
+            }catch(IOException e){message=e.toString();}
+        }
+        new AlertDialog.Builder(this).setTitle("Chi tiết lỗi xuất MV")
+            .setMessage(message).setPositiveButton("Đóng",null).show();
     }
     private void startExport(String kind){
         if(working){toast("Đang xuất.");return;}
@@ -569,11 +909,36 @@ public class MainActivity extends Activity {
         if(!kind.equals("COLLECTION")&&(logoPath.isEmpty()||!new File(logoPath).exists())){
             toast("Cần chọn logo Lakeside PNG gốc.");return;
         }
-        if(!kind.equals("COLLECTION")&&selectedVideos().isEmpty()){
+        if(kind.equals("BATCH")){
+            String issue=checkPairs();
+            if(issue!=null){toast(issue);return;}
+        }else if(!kind.equals("COLLECTION")&&selectedVideos().isEmpty()){
             toast("Chưa chọn clip.");return;
         }
-        working=true;ff.reset();render(screen);
+        working=true;ff.reset();
+        exportBeganAt=SystemClock.elapsedRealtime();
+        completedJobs=0;plannedJobs=0;progressPercent=0;
+        progressState="Đang chuẩn bị xuất – 0%";
+        render(screen);
         worker.execute(()->exportInternal(kind));
+    }
+
+    private MediaPlan.Job prepareFastMv(Song song,List<Clip>clips,int aspect,
+                        File jobDir,double start,double duration,
+                        Map<MediaPlan.Job,MediaPlan.Job> stages){
+        String cycle=new File(jobDir,UUID.randomUUID()+".loop.mp4").getAbsolutePath();
+        String output=new File(jobDir,UUID.randomUUID()+".part.mp4").getAbsolutePath();
+        MediaPlan.Job first=FfmpegPlanner.seamlessCycle(clips,aspect,logoPath,cycle);
+        double wanted=duration>0?Math.min(duration,song.duration-start):song.duration-start;
+        if(wanted<=first.seconds){
+            // No repeated visual cycle needed: one-pass rendering is faster and avoids
+            // encoding a long cycle just to create a short output.
+            return FfmpegPlanner.music(song,clips,aspect,logoPath,output,start,duration);
+        }
+        MediaPlan.Job result=FfmpegPlanner.muxSeamlessCycle(
+            song,aspect,cycle,output,start,duration);
+        stages.put(result,first);
+        return result;
     }
     private void exportInternal(String kind){
         File jobDir=null;int done=0;
@@ -581,6 +946,7 @@ public class MainActivity extends Activity {
             ff.preflight();
             jobDir=storage.sessionDir();
             ArrayList<MediaPlan.Job> queue=new ArrayList<>();
+            Map<MediaPlan.Job,MediaPlan.Job> stages=new IdentityHashMap<>();
             ArrayList<Integer> aspects=new ArrayList<>();
             if(ratioMode==0||ratioMode==2)aspects.add(Aspect.H);
             if(ratioMode==1||ratioMode==2)aspects.add(Aspect.V);
@@ -600,8 +966,7 @@ public class MainActivity extends Activity {
                     boolean shorts=kind.equals("SHORT");
                     double start=shorts?shortStart:0;
                     double dur=shorts?shortSeconds:0;
-                    MediaPlan.Job j=FfmpegPlanner.music(s,clipList,asp,logoPath,
-                        new File(jobDir,UUID.randomUUID()+".part.mp4").getAbsolutePath(),start,dur);
+                    MediaPlan.Job j=prepareFastMv(s,clipList,asp,jobDir,start,dur,stages);
                     j.name=safeName(s.displayName.replaceFirst("(?i)\\.mp3$",""))+
                         (shorts?"_Shorts_":"_MV_")+Aspect.tag(asp)+"_10Mbps";
                     queue.add(j);
@@ -611,16 +976,15 @@ public class MainActivity extends Activity {
                 for(Clip c:clipList){
                     for(int asp:aspects){
                         if(choiceWhat==0||choiceWhat==1){
-                            MediaPlan.Job j=FfmpegPlanner.music(s,Collections.singletonList(c),
-                                asp,logoPath,new File(jobDir,UUID.randomUUID()+".part.mp4").getAbsolutePath(),0,0);
+                            MediaPlan.Job j=prepareFastMv(s,Collections.singletonList(c),
+                                asp,jobDir,0,0,stages);
                             j.name=safeName(s.displayName.replaceFirst("(?i)\\.mp3$",""))+"_"+
                                 safeName(c.displayName)+"_MV_"+Aspect.tag(asp)+"_10Mbps";
                             queue.add(j);
                         }
                         if(choiceWhat==0||choiceWhat==2){
-                            MediaPlan.Job j=FfmpegPlanner.music(s,Collections.singletonList(c),
-                                asp,logoPath,new File(jobDir,UUID.randomUUID()+".part.mp4").getAbsolutePath(),
-                                shortStart,shortSeconds);
+                            MediaPlan.Job j=prepareFastMv(s,Collections.singletonList(c),
+                                asp,jobDir,shortStart,shortSeconds,stages);
                             j.name=safeName(c.displayName)+"_Shorts_"+Aspect.tag(asp)+"_10Mbps";
                             queue.add(j);
                         }
@@ -628,17 +992,25 @@ public class MainActivity extends Activity {
                 }
             }else if(kind.equals("BATCH")){
                 for(int i=0;i<songs.size();i++){
-                    Song s=songs.get(i),unused=null;
-                    Clip c=videos.get(Math.min(i,videos.size()-1));
+                    Song s=songs.get(i);
+                    Clip c=clipForSong(s);
+                    if(c==null)throw new IOException("Thiếu clip ghép với "+s.displayName);
                     for(int asp:aspects){
-                        MediaPlan.Job j=FfmpegPlanner.music(s,Collections.singletonList(c),
-                            asp,logoPath,new File(jobDir,UUID.randomUUID()+".part.mp4").getAbsolutePath(),0,0);
+                        MediaPlan.Job j=prepareFastMv(s,Collections.singletonList(c),
+                            asp,jobDir,0,0,stages);
                         j.name=safeName(s.displayName)+"_MV_"+Aspect.tag(asp)+"_10Mbps";
                         queue.add(j);
                     }
                 }
             }
             if(queue.isEmpty())throw new IOException("Không có tác vụ xuất.");
+            double totalWork=0,doneWork=0;
+            for(MediaPlan.Job queued:queue){
+                MediaPlan.Job first=stages.get(queued);
+                totalWork+=first==null?queued.seconds:
+                    first.seconds+Math.max(1,queued.seconds*0.10);
+            }
+            plannedJobs=queue.size();
             int idx=0;
             for(MediaPlan.Job job:queue){
                 if(ff.cancelled())throw new IOException("Đã hủy.");
@@ -649,15 +1021,37 @@ public class MainActivity extends Activity {
                 long needed=(long)(job.seconds*(10_000_000+256_000)/8*1.15)+50_000_000;
                 if(storage.freeBytes()<needed)
                     throw new IOException("Thiếu bộ nhớ: cần khoảng "+(needed/1_000_000)+" MB cho file này.");
-                ff.run(job.args.toArray(new String[0]));
+                MediaPlan.Job cycle=stages.get(job);
+                long cycleSpace=cycle==null?0L:(long)(cycle.seconds*10_256_000/8*1.2);
+                if(storage.freeBytes()<needed*2+cycleSpace)
+                    throw new IOException("Thiếu bộ nhớ để xuất, lưu tạm và công bố MP4.");
+                if(cycle==null){
+                    runTracked(job.args.toArray(new String[0]),
+                        "Mã hóa MV một lượt "+step+"/"+total,
+                        job.seconds,doneWork,totalWork);
+                    doneWork+=job.seconds;
+                }else{
+                    runTracked(cycle.args.toArray(new String[0]),
+                        "Mã hóa chu kỳ hình "+step+"/"+total,
+                        cycle.seconds,cycle.seconds,doneWork,totalWork);
+                    doneWork+=cycle.seconds;
+                    double muxWeight=Math.max(1,job.seconds*0.10);
+                    runTracked(job.args.toArray(new String[0]),
+                        "Lặp hình & ghép MP3 "+step+"/"+total,
+                        job.seconds,muxWeight,doneWork,totalWork);
+                    doneWork+=muxWeight;
+                }
                 say("Đã mã hóa. Đang ffprobe QA "+step+"/"+total);
                 String qa=ff.qa(output,job);
                 say("ĐẠT QA, đang lưu vào Movies... "+step+"/"+total);
                 Uri saved=storage.publish(new File(output),job.name+".mp4",job.seconds);
                 lastSavedUri=saved.toString();done++;
                 say("ĐÃ LƯU VÀ ĐỌC LẠI: "+qa+" · "+saved);
-                new File(output).delete();persist();
+                new File(output).delete();
+                if(cycle!=null)new File(cycle.args.get(cycle.args.size()-1)).delete();
+                persist();
             }
+            progressPercent=100;
             final int success=done;
             runOnUiThread(()->new AlertDialog.Builder(this)
                 .setTitle("Đã hoàn thành và kiểm tra file")
@@ -673,7 +1067,13 @@ public class MainActivity extends Activity {
                     os.write((kind+"\n"+message).getBytes(java.nio.charset.StandardCharsets.UTF_8));
                 }
             }catch(Exception ignored){}
-            toast("Xuất thất bại sau "+done+" file đã lưu: "+message);
+            final int savedCount=done;
+            final String failure=(message==null?ex.toString():message);
+            runOnUiThread(()->new AlertDialog.Builder(this)
+                .setTitle("XUẤT MV THẤT BẠI")
+                .setMessage("Đã lưu "+savedCount+" file.\nNguyên nhân:\n"+failure)
+                .setPositiveButton("Xem nhật ký",(d,w)->showLastError())
+                .setNegativeButton("Đóng",null).show());
         }finally{
             if(jobDir!=null)PhoneStorage.deleteTree(jobDir);
             working=false;
@@ -696,7 +1096,10 @@ public class MainActivity extends Activity {
             if(e.duration<2.5)throw new IOException("MV quá ngắn cho chuyển cảnh hai đầu: "+e.name);
             expected+=e.duration;
         }
+        double originalTotal=expected;
         expected-=count-1;
+        // Processing units = durations of normalized videos + main/transition pieces + final pass.
+        double collectionTotalWork=originalTotal+2*expected,collectionDone=0;
         // 1x normalized sources + 1x main pieces + 1x final MP4 + 1x MediaStore copy,
         // plus transitions and filesystem overhead. Reject early before filling phone storage.
         long projectedBytes=(long)(expected*10_256_000.0/8.0);
@@ -714,7 +1117,10 @@ public class MainActivity extends Activity {
             current.titlePng=title==null?"":title.getAbsolutePath();
             File norm=new File(dir,String.format(Locale.US,"norm_%03d.mp4",i));
             say("Chuẩn hóa MV "+(i+1)+"/"+count);
-            ff.run(FfmpegPlanner.normalize(current,aspect,norm.getAbsolutePath()).args.toArray(new String[0]));
+            runTracked(FfmpegPlanner.normalize(current,aspect,norm.getAbsolutePath())
+                .args.toArray(new String[0]),"Chuẩn hóa MV "+(i+1)+"/"+count,
+                current.duration,collectionDone,collectionTotalWork);
+            collectionDone+=current.duration;
             if(i==0){
                 prev=norm;continue;
             }
@@ -724,20 +1130,26 @@ public class MainActivity extends Activity {
             if(mainLength<0.3)throw new IOException("MV quá ngắn ở vị trí "+i);
             File main=new File(dir,String.format(Locale.US,"main_%03d.mp4",i-1));
             say("Tạo phần hình chính "+i+"/"+count);
-            ff.run(FfmpegPlanner.mainExact(prev.getAbsolutePath(),head,mainLength,
-                aspect,main.getAbsolutePath()).args.toArray(new String[0]));
+            runTracked(FfmpegPlanner.mainExact(prev.getAbsolutePath(),head,mainLength,
+                aspect,main.getAbsolutePath()).args.toArray(new String[0]),
+                "Tạo đoạn chính "+i+"/"+count,mainLength,collectionDone,collectionTotalWork);
+            collectionDone+=mainLength;
             sequence.add(main);
             File cross=new File(dir,String.format(Locale.US,"cross_%03d.mp4",i-1));
             say("Chuyển cảnh hình + tiếng "+i+"/"+(count-1));
-            ff.run(FfmpegPlanner.transition(prev.getAbsolutePath(),previous.duration,
-                norm.getAbsolutePath(),aspect,cross.getAbsolutePath()).args.toArray(new String[0]));
+            runTracked(FfmpegPlanner.transition(prev.getAbsolutePath(),previous.duration,
+                norm.getAbsolutePath(),aspect,cross.getAbsolutePath()).args.toArray(new String[0]),
+                "Chuyển cảnh "+i+"/"+(count-1),1,collectionDone,collectionTotalWork);
+            collectionDone+=1;
             sequence.add(cross);
             prev.delete();prev=norm;
         }
         Entry last=collection.get(count-1);
         File mainLast=new File(dir,String.format(Locale.US,"main_%03d.mp4",count-1));
-        ff.run(FfmpegPlanner.mainExact(prev.getAbsolutePath(),1,last.duration-1,aspect,
-            mainLast.getAbsolutePath()).args.toArray(new String[0]));
+        runTracked(FfmpegPlanner.mainExact(prev.getAbsolutePath(),1,last.duration-1,aspect,
+            mainLast.getAbsolutePath()).args.toArray(new String[0]),
+            "Tạo đoạn chính cuối",last.duration-1,collectionDone,collectionTotalWork);
+        collectionDone+=last.duration-1;
         sequence.add(mainLast);prev.delete();
         File playlist=new File(dir,"playlist.txt");
         StringBuilder text=new StringBuilder();
@@ -752,7 +1164,8 @@ public class MainActivity extends Activity {
         Job finalJob=FfmpegPlanner.concatEncode(playlist.getAbsolutePath(),expected,aspect,output.getAbsolutePath());
         long needed=(long)(expected*(10_000_000+256_000)/8*1.3)+50_000_000;
         if(storage.freeBytes()<needed)throw new IOException("Không đủ bộ nhớ còn trống cho file Collection cuối.");
-        ff.run(finalJob.args.toArray(new String[0]));
+        runTracked(finalJob.args.toArray(new String[0]),
+            "Mã hóa Collection cuối",expected,collectionDone,collectionTotalWork);
         say("Đã mã hóa toàn bộ. Đang kiểm tra ffprobe...");
         String qa=ff.qa(output.getAbsolutePath(),finalJob);
         say(qa+" · đang lưu vào thư viện điện thoại");
@@ -776,6 +1189,10 @@ public class MainActivity extends Activity {
             for(Song s:songs){JSONObject z=new JSONObject();z.put("path",s.path);
                 z.put("displayName",s.displayName);z.put("duration",s.duration);music.put(z);}
             o.put("songs",music);
+            JSONObject pairMap=new JSONObject();
+            for(Map.Entry<String,String> entry:songPairs.entrySet())
+                pairMap.put(entry.getKey(),entry.getValue());
+            o.put("songPairs",pairMap);
             JSONArray clips=new JSONArray();
             for(Clip c:videos){JSONObject z=new JSONObject();z.put("path",c.path);
                 z.put("displayName",c.displayName);z.put("duration",c.duration);
@@ -824,6 +1241,12 @@ public class MainActivity extends Activity {
                 c.logoXV=x.optInt("logoXV",946);c.logoYV=x.optInt("logoYV",1766);
                 videos.add(c);if(x.optBoolean("selected",true))selectedPaths.add(c.path);
             }
+            JSONObject savedPairs=o.optJSONObject("songPairs");
+            if(savedPairs!=null){
+                Iterator<String> keys=savedPairs.keys();
+                while(keys.hasNext()){String k=keys.next();songPairs.put(k,savedPairs.optString(k,""));}
+            }
+            ensureDefaultPairs();
             JSONArray col=o.optJSONArray("collection");
             if(col!=null)for(int i=0;i<col.length();i++){
                 JSONObject x=col.getJSONObject(i);String path=x.getString("path");
