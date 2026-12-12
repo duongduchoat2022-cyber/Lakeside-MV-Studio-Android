@@ -8,6 +8,7 @@ import android.graphics.BitmapFactory;
 import android.graphics.Canvas;
 import android.graphics.Paint;
 import android.graphics.RectF;
+import android.graphics.Rect;
 import android.graphics.drawable.GradientDrawable;
 import android.graphics.drawable.BitmapDrawable;
 import android.net.Uri;
@@ -39,6 +40,9 @@ public class MainActivity extends Activity {
     private final ArrayList<Entry> collection=new ArrayList<>();
     private final LinkedHashSet<String> selectedPaths=new LinkedHashSet<>();
     private final LinkedHashMap<String,String> songPairs=new LinkedHashMap<>();
+    // Selection belongs to each MP3 pair, independent of the clip checkboxes
+    // used by the separate "Dựng một MV" workflow.
+    private final LinkedHashSet<String> selectedPairSongs=new LinkedHashSet<>();
     private ProgressBar exportProgress;
     private TextView exportProgressText;
     private long exportBeganAt=0L;
@@ -201,7 +205,7 @@ public class MainActivity extends Activity {
         action("⑥  Chỉnh sửa clip",()->render("TIMELINE"));
         action("▤  Thư viện video đã xuất",()->render("FILES"));
         action("⚙  Cài đặt và kiểm tra FFmpeg",()->render("SETTINGS"));
-        small("Giao diện bản Android 0.1 alpha. Các chức năng xử lý sử dụng lõi FFmpeg 9.0.2 riêng cho Android.");
+        small("Android V2.4 Alpha · Chọn từng cặp cần xuất. Lõi FFmpeg 9.0.2 cho Android.");
     }
     private void openPicker(int code,String mime,boolean multi){
         Intent i=new Intent(Intent.ACTION_OPEN_DOCUMENT);
@@ -234,6 +238,7 @@ public class MainActivity extends Activity {
                         JSONObject o=ff.probe(f.getAbsolutePath());
                         Song s=new Song(f.getAbsolutePath(),o.getJSONObject("format").getDouble("duration"));
                         s.displayName=storage.name(uri);songs.add(s);
+                        selectedPairSongs.add(s.path);
                     }else {
                         FfmpegExecutor.Probe p=ff.inspect(f.getAbsolutePath());
                         if(req==PICK_COLLECTION){
@@ -281,6 +286,7 @@ public class MainActivity extends Activity {
                 if(songs.isEmpty())return;
                 Song removed=songs.remove(Math.min(songIndex,songs.size()-1));
                 songPairs.remove(removed.path);
+                selectedPairSongs.remove(removed.path);
                 new File(removed.path).delete();
                 songIndex=Math.max(0,Math.min(songIndex,songs.size()-1));
                 persist();render(screen);
@@ -340,8 +346,20 @@ public class MainActivity extends Activity {
         Collections.swap(songs,from,to);
         persist();render("PAIRS");
     }
+    private int pairCount(){
+        int count=0;
+        for(Song song:songs)if(selectedPairSongs.contains(song.path))count++;
+        return count;
+    }
+    private String pairCountLabel(){
+        int chosen=pairCount();
+        int files=chosen*(ratioMode==2?2:1);
+        return "Đã chọn "+chosen+"/"+songs.size()+" cặp · Dự kiến "+files+
+            " MV ("+(ratioMode==0?"16:9":ratioMode==1?"9:16":"cả hai tỷ lệ")+")";
+    }
     private String checkPairs(){
-        String issue=PairingPolicy.validate(songs,videos,songPairs);
+        String issue=PairingPolicy.validateSelected(
+            songs,videos,songPairs,selectedPairSongs);
         if(issue!=null)return issue;
         if(logoPath.isEmpty()||!new File(logoPath).isFile())
             return "Chưa có logo Lakeside PNG gốc.";
@@ -355,15 +373,46 @@ public class MainActivity extends Activity {
         sources.addView(btn("Logo gốc: "+(logoPath.isEmpty()?"CHƯA CHỌN":
             new File(logoPath).getName()),()->openPicker(PICK_LOGO,"image/png",false),false));
         section(sources);
+        ensureDefaultPairs();
+        TextView selectionSummary=text(pairCountLabel(),16,true);
+        page.addView(selectionSummary);
+        TextView readinessInfo=text("",13,false);
+        Runnable updateReadiness=()->{
+            String error=checkPairs();
+            readinessInfo.setText(error==null?"Có thể xuất các cặp đã tích.":
+                "Chưa thể xuất: "+error);
+        };
+        page.addView(readinessInfo);
+        updateReadiness.run();
+        LinearLayout selectActions=row();
+        addHalf(selectActions,btn("☑ CHỌN TẤT CẢ",()->{
+            for(Song song:songs)selectedPairSongs.add(song.path);
+            persist();render("PAIRS");
+        },false));
+        addHalf(selectActions,btn("☐ BỎ CHỌN TẤT CẢ",()->{
+            selectedPairSongs.clear();persist();render("PAIRS");
+        },false));
+        page.addView(selectActions);
         if(!videos.isEmpty()) {
-            ensureDefaultPairs();
-            label("Kiểm tra từng cặp");
+            label("Tích cặp muốn xuất — cặp bỏ tích sẽ không được xuất");
             for(int i=0;i<songs.size();i++){
                 final int rowIndex=i;
                 Song song=songs.get(i);
                 LinearLayout panel=vertical();
-                panel.addView(text(String.format(Locale.US,"CẶP %02d · MP3",i+1),16,true));
-                panel.addView(text(song.displayName,15,false));
+                CheckBox include=new CheckBox(this);
+                include.setText(String.format(Locale.US,"XUẤT CẶP %02d",i+1));
+                include.setTextSize(16);
+                include.setTypeface(null,1);
+                include.setChecked(selectedPairSongs.contains(song.path));
+                include.setOnCheckedChangeListener((button,checked)->{
+                    if(checked)selectedPairSongs.add(song.path);
+                    else selectedPairSongs.remove(song.path);
+                    selectionSummary.setText(pairCountLabel());
+                    updateReadiness.run();
+                    persist();
+                });
+                panel.addView(include);
+                panel.addView(text("MP3: "+song.displayName,15,false));
                 panel.addView(text("Chọn clip MP4 tương ứng:",14,false));
                 Spinner select=new Spinner(this);
                 String[] options=new String[videos.size()+1];
@@ -392,7 +441,7 @@ public class MainActivity extends Activity {
                     public void onNothingSelected(android.widget.AdapterView<?>p){}
                     public void onItemSelected(android.widget.AdapterView<?>p,View v,int selected,long id){
                         songPairs.put(song.path,selected==0?"":videos.get(selected-1).path);
-                        updateClipInfo.run();persist();
+                        updateClipInfo.run();updateReadiness.run();persist();
                     }
                 });
                 LinearLayout actions=row();
@@ -408,28 +457,31 @@ public class MainActivity extends Activity {
             }
         }
         showRatio();
-        action("KIỂM TRA CẶP & XUẤT MV",()->confirmPairs());
-        String issue=checkPairs();
-        if(issue!=null)small("Chưa thể xuất: "+issue);
-        else small("Đã có đủ "+songs.size()+" cặp riêng biệt. Kiểm tra bảng xác nhận trước khi xuất.");
+        action("KIỂM TRA CẶP ĐÃ CHỌN & XUẤT MV",()->confirmPairs());
+        small("Chỉ xuất cặp có dấu tích. Chọn 16:9 hoặc 9:16 để mỗi cặp tạo 1 MV.");
     }
     private void confirmPairs(){
         String issue=checkPairs();
         if(issue!=null){new AlertDialog.Builder(this).setTitle("Cần sửa danh sách cặp")
             .setMessage(issue).setPositiveButton("Đã hiểu",null).show();return;}
         StringBuilder sb=new StringBuilder();
+        int shown=0;
         for(int i=0;i<songs.size();i++){
-            Song s=songs.get(i);Clip c=clipForSong(s);
+            Song song=songs.get(i);
+            if(!selectedPairSongs.contains(song.path))continue;
+            Clip clip=clipForSong(song);
+            shown++;
             sb.append(String.format(Locale.US,"%02d",i+1)).append(". ")
-                .append(s.displayName).append("\n      ↳ ")
-                .append(c.displayName).append("\n\n");
+                .append(song.displayName).append("\n      ↳ ")
+                .append(clip.displayName).append("\n\n");
         }
-        sb.append("Tỷ lệ: ").append(ratioMode==0?"16:9":ratioMode==1?"9:16":"Cả hai");
-        sb.append("\nTổng số file xuất: ").append(songs.size()*(ratioMode==2?2:1));
-        new AlertDialog.Builder(this).setTitle("XÁC NHẬN CẶP MP3 ↔ MP4")
+        sb.append("Đã chọn: ").append(shown).append("/").append(songs.size()).append(" cặp");
+        sb.append("\nTỷ lệ: ").append(ratioMode==0?"16:9":ratioMode==1?"9:16":"Cả hai");
+        sb.append("\nTổng số file xuất: ").append(shown*(ratioMode==2?2:1));
+        new AlertDialog.Builder(this).setTitle("XÁC NHẬN CHỈ CÁC CẶP ĐÃ TÍCH")
             .setMessage(sb.toString())
             .setNegativeButton("Sửa lại",null)
-            .setPositiveButton("XUẤT HÀNG LOẠT",(d,w)->startExport("BATCH")).show();
+            .setPositiveButton("XUẤT "+shown+" CẶP",(d,w)->startExport("BATCH")).show();
     }
     private void showMusic(){
         small("1 MP3 + 1 hoặc nhiều MP4; phát chậm clip và lặp hình đến hết bài.");
@@ -614,7 +666,8 @@ public class MainActivity extends Activity {
      */
     private void drawClipPreview(ImageView view,Bitmap frame,Clip clip,int aspect,
                                  double cropX,double cropY,int scalePercent,
-                                 double logoPct,int logoX,int logoY){
+                                 double logoPct,int logoX,int logoY,
+                                 boolean showLogoSelection){
         if(frame==null)return;
         int pw=aspect==Aspect.H?640:360,ph=aspect==Aspect.H?360:640;
         int dw=Aspect.width(aspect),dh=Aspect.height(aspect);
@@ -657,6 +710,14 @@ public class MainActivity extends Activity {
                 float side=(float)(pw*logoPct/100.0);
                 float x=logoX*sx,y=logoY*sy;
                 canvas.drawBitmap(logo,null,new RectF(x,y,x+side,y+side),paint);
+                if(showLogoSelection){
+                    // The selection border is preview-only: never alter the approved PNG.
+                    Paint selection=new Paint(Paint.ANTI_ALIAS_FLAG);
+                    selection.setColor(0xffffdf32);
+                    selection.setStyle(Paint.Style.STROKE);
+                    selection.setStrokeWidth(3f);
+                    canvas.drawRect(new RectF(x+1,y+1,x+side-1,y+side-1),selection);
+                }
             }
         }
         if(newBuffer)view.setImageBitmap(result);
@@ -666,6 +727,20 @@ public class MainActivity extends Activity {
         try{return Double.parseDouble(e.getText().toString().replace(',','.'));}
         catch(Exception ex){return fallback;}
     }
+    /**
+     * Reveal an active coordinate field inside the scrolling part of the editor.
+     * Soft-input adjustResize alone is unreliable for fixed-height dialogs.
+     */
+    private void revealEditorInput(ScrollView scroll, EditText field){
+        if(field==null||!field.isShown()||scroll.getHeight()<=0)return;
+        Rect r=new Rect();
+        field.getDrawingRect(r);
+        scroll.offsetDescendantRectToMyCoords(field,r);
+        int below=r.bottom+dp(20)-scroll.getHeight();
+        if(below>0)scroll.smoothScrollBy(0,below);
+        else if(r.top<dp(6))scroll.smoothScrollBy(0,r.top-dp(10));
+    }
+
     private void clipDialog(Clip c){
         // V2.2: Two independent regions. The REAL preview remains visible while
         // only the controls below can scroll; native dialog buttons stay at bottom.
@@ -674,7 +749,8 @@ public class MainActivity extends Activity {
         LinearLayout previewPanel=vertical();
         root.addView(previewPanel,new LinearLayout.LayoutParams(-1,-2));
         previewPanel.addView(text(c.displayName+" – Chỉnh ảnh & logo",17,true));
-        previewPanel.addView(text("Chọn KÉO HÌNH hoặc KÉO LOGO ngay dưới Preview. Chạm ngoài logo không làm logo nhảy.",12,false));
+        TextView dragHelp=text("Chạm trực tiếp logo để chọn rồi kéo; hoặc bật CHỈNH LOGO để kéo từ bất kỳ điểm nào trong Preview.",12,false);
+        previewPanel.addView(dragHelp);
         ImageView image=new ImageView(this);
         image.setScaleType(ImageView.ScaleType.FIT_CENTER);
         image.setBackground(bg(0xff131a2b,12));
@@ -705,13 +781,10 @@ public class MainActivity extends Activity {
         l.addView(text("↓ CUỘN PHẦN CÔNG CỤ ĐỂ CHỈNH · PREVIEW GIỮ NGUYÊN",12,true));
         final int[] asp={ratioMode==0?Aspect.H:Aspect.V};
         Button h=btn("16:9",()->{},false),v=btn("9:16",()->{},false);
-        Button dragModeButton=btn("KÉO HÌNH",()->{},false);
-        final int[] dragMode={0}; // 0: drag the source frame; 1: drag approved logo
+        Button dragModeButton=btn("CHỈNH HÌNH",()->{},false);
+        final int[] dragMode={0}; // 0: moving source, 1: moving logo
+        final boolean[] logoSelected={false};
         addHalf(ratioRow,h);addHalf(ratioRow,v);addHalf(ratioRow,dragModeButton);
-        dragModeButton.setOnClickListener(v1->{
-            dragMode[0]=1-dragMode[0];
-            dragModeButton.setText(dragMode[0]==0?"KÉO HÌNH":"KÉO LOGO");
-        });
         EditText start=edit(String.format(Locale.US,"%.2f",c.start),true);
         EditText end=edit(String.format(Locale.US,"%.2f",c.end),true);
         EditText speed=edit(String.format(Locale.US,"%.2f",c.speed),true);
@@ -744,11 +817,14 @@ public class MainActivity extends Activity {
         l.addView(zoomText);
         l.addView(text("Logo Lakeside – kích thước (%) và tọa độ X, Y",14,true));
         EditText logoSize=edit("",true),logoX=edit("",true),logoY=edit("",true);
-        LinearLayout logoRow=row();l.addView(logoRow);
-        logoRow.addView(logoSize,new LinearLayout.LayoutParams(0,-2,1));
-        logoRow.addView(logoX,new LinearLayout.LayoutParams(0,-2,1));
-        logoRow.addView(logoY,new LinearLayout.LayoutParams(0,-2,1));
-        l.addView(text("Ba ô: kích thước % | X (px) | Y (px). X/Y tính theo khung hình xuất.",12,false));
+        LinearLayout logoRow=vertical();l.addView(logoRow);
+        logoRow.addView(text("Kích thước logo (% chiều rộng khung)",12,false));
+        logoRow.addView(logoSize);
+        logoRow.addView(text("Vị trí logo X (pixel khung xuất)",12,false));
+        logoRow.addView(logoX);
+        logoRow.addView(text("Vị trí logo Y (pixel khung xuất)",12,false));
+        logoRow.addView(logoY);
+        l.addView(text("Khi nhập số, ô đang sửa sẽ tự cuộn lên trên bàn phím.",12,false));
         final double[] sizes={c.logoPctH,c.logoPctV};
         final int[] xs={c.logoXH,c.logoXV},ys={c.logoYH,c.logoYV};
         final Bitmap[] frames=new Bitmap[5];
@@ -781,10 +857,20 @@ public class MainActivity extends Activity {
             if(frame!=null){
                 drawClipPreview(image,frame,c,asp[0],x,y,
                     currentScale,numeric(logoSize,6.0),
-                    (int)numeric(logoX,0),(int)numeric(logoY,0));
+                    (int)numeric(logoX,0),(int)numeric(logoY,0),
+                    logoSelected[0]);
             }
         };
         loadFields.run();
+        dragModeButton.setOnClickListener(v1->{
+            dragMode[0]=1-dragMode[0];
+            logoSelected[0]=dragMode[0]==1;
+            dragModeButton.setText(dragMode[0]==0?"CHỈNH HÌNH":"ĐANG CHỈNH LOGO");
+            dragHelp.setText(dragMode[0]==0
+                ?"Chạm trực tiếp logo để chọn và kéo; ngoài logo là kéo hình gốc."
+                :"ĐANG CHỈNH LOGO: vuốt ở bất kỳ điểm nào trên Preview để di chuyển logo; không nhảy tới điểm chạm.");
+            refresh[0].run();
+        });
         h.setOnClickListener(v1->{saveFields.run();asp[0]=Aspect.H;loadFields.run();refresh[0].run();});
         v.setOnClickListener(v1->{saveFields.run();asp[0]=Aspect.V;loadFields.run();refresh[0].run();});
 
@@ -860,22 +946,37 @@ public class MainActivity extends Activity {
                 if(event.getX()<offX||event.getX()>offX+pw*viewScale||
                    event.getY()<offY||event.getY()>offY+ph*viewScale)return false;
                 draggingVideo[0]=false;draggingLogo[0]=false;
-                if(dragMode[0]==0){
+                // Automatic logo hit testing works even in the HÌNH mode.
+                // For a tiny logo, enlarge only the touch target (not the PNG).
+                int oldX=(int)numeric(logoX,0),oldY=(int)numeric(logoY,0);
+                float left=offX+oldX*(float)pw/dw*viewScale;
+                float top=offY+oldY*(float)ph/dh*viewScale;
+                float side=size*(float)pw/dw*viewScale;
+                float touchPad=Math.max(0f,(dp(56)-side)/2f);
+                boolean logoReady=!logoPath.isEmpty()&&logoPreviewCache!=null;
+                boolean hitLogo=logoReady&&
+                    event.getX()>=left-touchPad&&event.getX()<=left+side+touchPad&&
+                    event.getY()>=top-touchPad&&event.getY()<=top+side+touchPad;
+                if(dragMode[0]==1&&!logoReady){
+                    toast("Chưa có logo PNG hợp lệ. Hãy chọn logo ở màn hình nguồn.");
+                    return false;
+                }
+                if(dragMode[0]==1||hitLogo){
+                    // CHỈNH LOGO mode accepts a drag from anywhere on the image.
+                    // Preserve its initial position, so a touch cannot make it jump.
+                    draggingLogo[0]=true;
+                    logoSelected[0]=true;
+                    dragMode[0]=1;
+                    dragModeButton.setText("ĐANG CHỈNH LOGO");
+                    dragHelp.setText("Logo đã chọn (viền vàng). Vuốt trên Preview để di chuyển, hoặc nhập X/Y bên dưới.");
+                    originLogoXY[0]=oldX;originLogoXY[1]=oldY;
+                    refresh[0].run();
+                }else{
                     draggingVideo[0]=true;
+                    logoSelected[0]=false;
                     originFrameXY[0]=crop.getProgress()/1000.0;
                     originFrameXY[1]=cropY.getProgress()/1000.0;
-                }else{
-                    if(logoPath.isEmpty()||logoPreviewCache==null)return false;
-                    int oldX=(int)numeric(logoX,0),oldY=(int)numeric(logoY,0);
-                    float left=offX+oldX*(float)pw/dw*viewScale;
-                    float top=offY+oldY*(float)ph/dh*viewScale;
-                    float side=size*(float)pw/dw*viewScale;
-                    float touchPad=Math.max(0f,(dp(44)-side)/2f);
-                    if(event.getX()<left-touchPad||event.getX()>left+side+touchPad||
-                       event.getY()<top-touchPad||event.getY()>top+side+touchPad)
-                        return false;
-                    draggingLogo[0]=true;
-                    originLogoXY[0]=oldX;originLogoXY[1]=oldY;
+                    refresh[0].run();
                 }
                 dragStart[0]=event.getX();dragStart[1]=event.getY();
                 view.getParent().requestDisallowInterceptTouchEvent(true);
@@ -959,17 +1060,77 @@ public class MainActivity extends Activity {
                     .setMessage(ex.getMessage()).setPositiveButton("Sửa lại",null).show();}
             }));
         dlg.show();
-        // Give the dialog an explicit bounded height so the weighted controls
-        // ScrollView has a REAL viewport and doesn't push the preview off screen.
-        // The LƯU / Hủy buttons are in the native footer outside this viewport.
+        // V2.5: Keyboard must never cover the X/Y/Size field being edited.
+        // The preview is sticky during normal scrolling. When the IME opens
+        // it temporarily shrinks; only the numeric controls continue scrolling.
         Window dialogWindow=dlg.getWindow();
         if(dialogWindow!=null){
-            int widthPixels=getResources().getDisplayMetrics().widthPixels;
-            int heightPixels=getResources().getDisplayMetrics().heightPixels;
-            dialogWindow.setLayout(Math.min(widthPixels-dp(12),dp(560)),
-                (int)(heightPixels*0.92f));
+            final int widthPixels=getResources().getDisplayMetrics().widthPixels;
+            final int screenPixels=getResources().getDisplayMetrics().heightPixels;
+            final int dialogWidth=Math.min(widthPixels-dp(12),dp(560));
+            final int normalHeight=(int)(screenPixels*0.92f);
+            final int normalPreviewHeight=dp(previewHeightDp);
             dialogWindow.setSoftInputMode(
-                WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE);
+                WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE|
+                WindowManager.LayoutParams.SOFT_INPUT_STATE_ALWAYS_HIDDEN);
+            dialogWindow.setLayout(dialogWidth,normalHeight);
+
+            // Focus changes and IME resize may arrive in either order.
+            // Scroll again after the IME has resized the ScrollView.
+            EditText[] numericFields={
+                start,end,speed,cropXInput,cropYInput,scaleInput,logoSize,logoX,logoY
+            };
+            for(EditText field:numericFields){
+                field.setOnFocusChangeListener((v,hasFocus)->{
+                    if(hasFocus){
+                        scroll.postDelayed(()->revealEditorInput(scroll,field),110);
+                        scroll.postDelayed(()->revealEditorInput(scroll,field),320);
+                    }
+                });
+            }
+
+            final View decor=dialogWindow.getDecorView();
+            final boolean[] keyboardOpen={false};
+            final ViewTreeObserver.OnGlobalLayoutListener keyboardObserver=()->{
+                if(!dlg.isShowing())return;
+                int keyboardPixels=0;
+                if(Build.VERSION.SDK_INT>=30){
+                    WindowInsets insets=decor.getRootWindowInsets();
+                    if(insets!=null&&insets.isVisible(WindowInsets.Type.ime())){
+                        keyboardPixels=insets.getInsets(WindowInsets.Type.ime()).bottom;
+                    }
+                }
+                if(keyboardPixels<=dp(130)){
+                    Rect visible=new Rect();
+                    decor.getWindowVisibleDisplayFrame(visible);
+                    keyboardPixels=Math.max(0,screenPixels-visible.bottom);
+                }
+                boolean open=keyboardPixels>dp(130);
+                if(open==keyboardOpen[0])return;
+                keyboardOpen[0]=open;
+                LinearLayout.LayoutParams imageParams=
+                    (LinearLayout.LayoutParams)image.getLayoutParams();
+                imageParams.height=open?Math.min(dp(100),normalPreviewHeight):
+                    normalPreviewHeight;
+                image.setLayoutParams(imageParams);
+                frameLabel.setVisibility(open?View.GONE:View.VISIBLE);
+                frameSeek.setVisibility(open?View.GONE:View.VISIBLE);
+                ratioRow.setVisibility(open?View.GONE:View.VISIBLE);
+                dragHelp.setVisibility(open?View.GONE:View.VISIBLE);
+                int available=Math.max(dp(210),screenPixels-keyboardPixels-dp(18));
+                dialogWindow.setLayout(dialogWidth,open?Math.min(normalHeight,available):
+                    normalHeight);
+                if(open){
+                    scroll.postDelayed(()->{
+                        View active=dlg.getCurrentFocus();
+                        if(active instanceof EditText)
+                            revealEditorInput(scroll,(EditText)active);
+                    },120);
+                }
+            };
+            decor.getViewTreeObserver().addOnGlobalLayoutListener(keyboardObserver);
+            dlg.setOnDismissListener(ignored->
+                decor.getViewTreeObserver().removeOnGlobalLayoutListener(keyboardObserver));
         }
         // Read source frames asynchronously to keep editing UI responsive.
         worker.execute(()->{
@@ -1094,6 +1255,11 @@ public class MainActivity extends Activity {
         new AlertDialog.Builder(this).setTitle("Chi tiết lỗi xuất MV")
             .setMessage(message).setPositiveButton("Đóng",null).show();
     }
+    private static final class PairExport {
+        final Song song;
+        final Clip clip;
+        PairExport(Song song,Clip clip){this.song=song;this.clip=clip;}
+    }
     private void startExport(String kind){
         if(working){toast("Đang xuất.");return;}
         if(kind.equals("COLLECTION")&&collection.size()<2){toast("Cần ít nhất 2 MV.");return;}
@@ -1109,12 +1275,21 @@ public class MainActivity extends Activity {
         }else if(!kind.equals("COLLECTION")&&selectedVideos().isEmpty()){
             toast("Chưa chọn clip.");return;
         }
+        // Capture checked pairs before the asynchronous export starts.
+        // Reordering or editing an unrelated pair must not change a running job.
+        ArrayList<PairExport> batchSnapshot=new ArrayList<>();
+        if(kind.equals("BATCH")){
+            for(PairingPolicy.SelectedPair pair:
+                PairingPolicy.selectedPairs(songs,videos,songPairs,selectedPairSongs)){
+                batchSnapshot.add(new PairExport(pair.song,pair.clip.copy()));
+            }
+        }
         working=true;ff.reset();
         exportBeganAt=SystemClock.elapsedRealtime();
         completedJobs=0;plannedJobs=0;progressPercent=0;
         progressState="Đang chuẩn bị xuất – 0%";
         render(screen);
-        worker.execute(()->exportInternal(kind));
+        worker.execute(()->exportInternal(kind,batchSnapshot));
     }
 
     private MediaPlan.Job prepareFastMv(Song song,List<Clip>clips,int aspect,
@@ -1134,7 +1309,7 @@ public class MainActivity extends Activity {
         stages.put(result,first);
         return result;
     }
-    private void exportInternal(String kind){
+    private void exportInternal(String kind,List<PairExport> batchSnapshot){
         File jobDir=null;int done=0;
         try{
             ff.preflight();
@@ -1185,10 +1360,9 @@ public class MainActivity extends Activity {
                     }
                 }
             }else if(kind.equals("BATCH")){
-                for(int i=0;i<songs.size();i++){
-                    Song s=songs.get(i);
-                    Clip c=clipForSong(s);
-                    if(c==null)throw new IOException("Thiếu clip ghép với "+s.displayName);
+                for(PairExport pairing:batchSnapshot){
+                    Song s=pairing.song;
+                    Clip c=pairing.clip;
                     for(int asp:aspects){
                         MediaPlan.Job j=prepareFastMv(s,Collections.singletonList(c),
                             asp,jobDir,0,0,stages);
@@ -1387,6 +1561,10 @@ public class MainActivity extends Activity {
             for(Map.Entry<String,String> entry:songPairs.entrySet())
                 pairMap.put(entry.getKey(),entry.getValue());
             o.put("songPairs",pairMap);
+            JSONArray pairSelected=new JSONArray();
+            for(Song song:songs)if(selectedPairSongs.contains(song.path))
+                pairSelected.put(song.path);
+            o.put("selectedPairSongs",pairSelected);
             JSONArray clips=new JSONArray();
             for(Clip c:videos){JSONObject z=new JSONObject();z.put("path",c.path);
                 z.put("displayName",c.displayName);z.put("duration",c.duration);
@@ -1443,6 +1621,19 @@ public class MainActivity extends Activity {
                 while(keys.hasNext()){String k=keys.next();songPairs.put(k,savedPairs.optString(k,""));}
             }
             ensureDefaultPairs();
+            // Existing installations (before V2.4) default to all checked.
+            // An empty saved array means the user deliberately unchecked all.
+            JSONArray pairSelection=o.optJSONArray("selectedPairSongs");
+            if(pairSelection==null) {
+                for(Song song:songs)selectedPairSongs.add(song.path);
+            }else{
+                HashSet<String> known=new HashSet<>();
+                for(Song song:songs)known.add(song.path);
+                for(int i=0;i<pairSelection.length();i++){
+                    String path=pairSelection.optString(i,"");
+                    if(known.contains(path))selectedPairSongs.add(path);
+                }
+            }
             JSONArray col=o.optJSONArray("collection");
             if(col!=null)for(int i=0;i<col.length();i++){
                 JSONObject x=col.getJSONObject(i);String path=x.getString("path");

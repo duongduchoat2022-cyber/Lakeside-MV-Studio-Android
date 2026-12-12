@@ -81,3 +81,32 @@ Chi tiết: SIMULATION_EXTENDED_2026-12-09.md.
 - Đã kiểm thử: `run_host_checks.sh`, `test_fixed_preview_ui.py`, `test_xy_scale_ui.py`, ảnh FFmpeg 9:16 & 16:9 X/Y khác nhau.
 - Chưa kiểm thử: Android SDK APK build, kéo tay trên Xiaomi, xuất MV/âm thanh/bitrate/MediaStore.
 - Việc tiếp theo: GitHub Actions build APK V2.3, cài máy thật, thử X/Y/Scale trên clip nguồn, thử xuất 1 MP4 kiểm đầu/giữa/cuối.
+
+## 12/12/2026 – ANDROID V2.4 – SỬA BỎ SÓT CHỌN CẶP
+
+- **Yêu cầu người dùng đã đưa từ đầu nhưng V2.3 chưa làm**: sau khi nạp nhiều MP3+MP4 theo từng cặp, phải chọn 1, vài hay tất cả cặp để xuất. Không được buộc xuất tất cả, không đẩy người dùng sang chế độ dựng 1 MV.
+- **Nguyên nhân lỗi V2.3**: hàm `confirmPairs()` và `exportInternal(BATCH)` duyệt `songs` toàn bộ, `checkPairs()` dùng `PairingPolicy.validate` kiểm mọi hàng. Chưa có state chọn theo từng MP3.
+- **Sửa V2.4**:
+  - `selectedPairSongs` lưu danh sách MP3 được chọn; thêm checkbox mỗi cặp, Chọn tất cả/Bỏ chọn, hiển thị x/n cặp và số MV theo tỷ lệ.
+  - `PairingPolicy.validateSelected` chỉ kiểm những cặp đã chọn, ngăn MP4 trùng trong số cặp được xuất.
+  - `PairingPolicy.selectedPairs` tạo danh sách cặp thực tế cho tác vụ; `startExport` chụp bản sao danh sách, `exportInternal(BATCH)` chỉ duyệt bản sao này.
+  - Hộp thoại xác nhận chỉ hiển thị cặp đã tích; ghi nhớ lựa chọn qua `selectedPairSongs` trong JSON. Khi nâng cấp từ bản cũ, chọn tất cả mặc định.
+  - `versionCode 6`, `versionName 2.4-alpha-chon-cap`; workflow artifact mang tên V2-4.
+- **Đã kiểm thử trên máy host**: Java syntax 11/11, core 21, fast cycle/nav 37, MediaStore unit 5, crop geometry 11, chọn cặp 17, Preview 46, X/Y/Scale UI 22, selected-pair wiring 15; tất cả đạt. Chưa build Android V2.4 hoặc xác nhận APK trên Xiaomi.
+- **Bắt buộc làm tiếp**: GitHub Actions build; thử thao tác tích một cặp và tỷ lệ chỉ một MV, xuất thật, kiểm QA + Gallery; thử lưu khi chuyển màn hình, đổi thứ tự. Không gọi hoàn thành khi chưa qua kiểm thử thiết bị.
+- Windows V5.3.2 không sửa đổi.
+
+## 12/12/2026 – ANDROID V2.5 – SỬA KÉO LOGO & BÀN PHÍM CHE TỌA ĐỘ
+
+- Phản hồi thử nghiệm thực tế của người dùng: không chọn logo để kéo; khi chọn nhập tọa độ logo X/Y thì bàn phím số che hết ô. Đây là **lỗi giao diện** cần kiểm thử thực Android, không được coi mô phỏng host là QA Android.
+- Mã gốc V2.4 yêu cầu chạm trúng vùng logo khá nhỏ trong `ACTION_DOWN`, kể cả sau khi bật mode logo; khi bàn phím hiện, Dialog có chiều cao cố định 92% màn hình nên `adjustResize` đơn thuần chưa đảm bảo ô nhập nhìn được.
+- Sửa trực tiếp MainActivity V2.5:
+  - Chạm trúng logo tự chọn ngay, hiển thị viền vàng trong Preview; vùng chạm mở rộng 56dp.
+  - Khi bật CHỈNH LOGO, nhận thao tác kéo từ bất kỳ điểm nào trong Preview. `ACTION_DOWN` chỉ giữ tọa độ đầu, `ACTION_MOVE` tính delta X/Y rồi cập nhật, không snap logo vào đầu ngón tay. Nút chuyển mode có trạng thái rõ.
+  - Tách các ô kích thước logo / X / Y thành từng dòng được gắn nhãn.
+  - Bật `adjustResize` cho Activity và Dialog; lắng nghe `WindowInsets.Type.ime()` (fallback Android 10), khi IME mở thu gọn Preview và dialog để còn vùng cho `ScrollView`. Khi ô nhập có focus hoặc keyboard mới mở, cuộn đúng EditText vào vùng nhìn thấy. Khi đóng bàn phím khôi phục Preview; giải phóng listener khi đóng dialog.
+  - Không đổi thuật toán dựng MV, logic chọn cặp, mặc định 0,5x, Scale 100% hoặc crop cố định.
+  - `versionCode 7`, `versionName 2.5-alpha-logo-ban-phim`; tên artifact V2-5.
+- QA host: chạy lại kiểm tra lõi, cấu trúc UI cũ và kiểm tra 28 hợp đồng logo/IME mới. Chưa có bằng chứng APK V2.5 chạy trên Xiaomi hoặc phím ảo thực tế có hoạt động đúng.
+- Bước tiếp theo trên thiết bị: mở Sửa clip, chạm chính logo và rê, chọn CHỈNH LOGO kéo từ giữa khung, nhập X/Y khi bàn phím số đang mở, kiểm preview 16:9/9:16, lưu rồi mở lại xem tọa độ; chỉ sau đó kiểm xuất một MV thật, QA file.
+- Windows V5.3.2 giữ nguyên.

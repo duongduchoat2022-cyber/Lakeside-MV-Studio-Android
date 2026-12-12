@@ -37,3 +37,22 @@ Mức ưu tiên: **không được xuất APK chính thức cho anh trước khi
 - [x] Crop X/Y/Scale dùng phép tính chung Preview / FFmpeg; Y lưu/khôi phục cấu hình.
 - [ ] Thử thật trên Android Xiaomi: thao tác kéo, Scale, save, restore sau khởi động.
 - [ ] Xuất MV 1 cặp, đo video 9.5–10.5 Mbps, tiếng đủ, logo che watermark, thời lượng đầy đủ, Gallery đọc lại.
+
+## V2.4 – BỔ SUNG YÊU CẦU CHƯA TỪNG ĐƯỢC HOÀN THÀNH Ở V2.3
+
+[ ] **Trên màn hình GHÉP MP3–MP4**, tích một cặp → chỉ cặp này xuất, không chạy tất cả.
+[ ] 3 cặp chọn 1 với một tỷ lệ → chỉ 1 MV; chọn 2 → 2 MV; chọn cả 3 → 3 MV.
+[ ] Nếu chọn cả hai tỷ lệ, số file = 2 × số cặp tích; giao diện báo đúng.
+[ ] Bỏ chọn hết phải chặn xuất, báo rõ.
+[ ] Cặp bỏ chọn có thể chưa ghép đúng mà không ngăn xuất cặp đã chọn; cặp đã chọn thiếu/trùng MP4 phải chặn.
+[ ] Đổi thứ tự cặp, chuyển màn hình và mở lại app không làm đổi lựa chọn.
+[ ] Sau xuất, chỉ có tên và MP3/MP4 của cặp đã chọn, không lẫn file khác.
+[ ] Đã xuất MV thật trên Xiaomi, QA 10Mbps/AAC, logo/crop, Gallery đọc lại được.
+Tình trạng: **đã lập trình, đạt mô phỏng; chưa QA Android**.
+
+## Bổ sung phải kiểm tra trên Android V2.5
+- [ ] Chạm logo chọn (viền vàng) và kéo; tọa độ không nhảy khi `ACTION_DOWN`.
+- [ ] Bật CHỈNH LOGO, vuốt ở mọi vị trí Preview đều di chuyển logo theo ngón tay.
+- [ ] Bấm X/Y logo ở cuối danh sách, bàn phím bật không che ô nhập; cuộn lên đúng ô; đóng bàn phím Preview trở lại.
+- [ ] Kiểm cả 16:9 và 9:16, nút Back, Lưu chỉnh sửa, và mở lại thông số vẫn còn.
+- [ ] Xuất thực tế ít nhất 1 MP4, phát được đầu/giữa/cuối và lưu Gallery; test host không thay thế.

@@ -1,24 +1,13 @@
-# Tạo APK kiểm thử LAKESIDE MV STUDIO Android V2.2 qua GitHub Actions
+# GitHub Actions – tạo APK Android V2.4
 
-**V2.2 là bản mã nguồn đã chạy test host. APK mới chưa được biên dịch trong phiên này.**
+Repository hiện có: `duongduchoat2022-cyber/Lakeside-MV-Studio-Android`.
 
-Anh dùng repository đã tạo: `duongduchoat2022-cyber/Lakeside-MV-Studio-Android`.
+1. Giải nén ZIP V2.4; copy **nội dung** (không copy nguyên thư mục vỏ) vào repository local, ghi đè nội dung cũ, **không xóa/thay thư mục `.git`**.
+2. GitHub Desktop → Summary `Android V2.4 - Chon cap xuat` → **Commit to main** → **Push origin**.
+3. Mở tab **Actions** → chọn workflow mới nhất; khi có dấu xanh **Success**, kéo đến **Artifacts**.
+4. Tải `Lakeside-MV-Studio-Android-V2-4-debug-APK` (ZIP), giải nén để có `app-debug.apk`.
+5. Thử cài cập nhật; nếu báo xung đột chữ ký debug, gỡ bản trước rồi cài mới (có thể mất lựa chọn trong app cũ, không xóa file nguồn riêng).
+6. Trên điện thoại, nạp 3 cặp rồi chỉ tích cặp 02, chọn 16:9 và xác nhận thấy **1/3 cặp → 1 MV**. Kiểm tra xem chỉ 1 file được dựng và lưu được trong Gallery. Thử chọn 2/3 rồi 3/3; đổi thứ tự và khởi động lại để kiểm tính lưu lựa chọn.
+7. Kiểm tra preview/logo/Back/X/Y/Scale, video H.264 30fps 10Mbps AAC256, âm thanh và MediaStore.
 
-1. Giải nén ZIP V2.2, copy **nội dung** thư mục vào repo hiện có (chỉ giữ `.git` cũ; `.github` cần cập nhật).
-2. GitHub Desktop → `Summary: Android V2.2 - Fixed Preview` → **Commit to main** → **Push origin**.
-3. GitHub Actions tự chạy workflow `Android debug APK (Android 10+, ARM64)`.
-4. Đợi dấu xanh **Success**; vào phần **Artifacts** để tải `Lakeside-MV-Studio-Android-V2-2-debug-APK`.
-5. Giải nén để lấy `app-debug.apk`. Cài cập nhật trên Android; nếu xung đột chữ ký debug, cần gỡ bản cũ (có thể mất dữ liệu app).
-6. Kiểm tra Preview đứng yên khi cuộn vùng chỉnh sửa, nút Lưu cố định, kéo logo, Back, rồi thử xuất **1 MV** và kiểm file ở Gallery.
-
-Workflow chạy `tests/run_host_checks.sh` + `tests/test_fixed_preview_ui.py` trước bước Gradle build.
-GitHub Actions xanh chỉ là **đạt biên dịch**, không xác nhận hành vi Android/QA video.
-Nếu lỗi HTTP 429 khi tải Maven, có thể chạy `Re-run failed jobs` trước khi sửa code.
-
-Công nghệ: Android 10/API29+, ARM64-v8a, Gradle 8.11.1, SDK35, JDK17, thư viện FFmpegKitNext 9.0.2 có thành phần GPLv3+.
-
-
-## Android V2.3
-Workflow artifact sẽ có tên `Lakeside-MV-Studio-Android-V2-3-debug-APK`.
-Giữ nguyên thư mục `.git` cũ; copy/ghi đè `.github`, `app`, các file Gradle/tests, Commit/Push, vào GitHub Actions.
-Lưu ý: GitHub build xanh chỉ chứng minh APK biên dịch xong, không chứng minh thao tác chạm hoặc xuất MV trên máy Xiaomi.
+**Lưu ý:** mã nguồn đã kiểm thử host, chưa có APK V2.4 xác nhận trên Xiaomi; biên dịch Success không tương đương QA. Gặp lỗi 429 trong download Maven thì xem log trước khi chạy lại workflow.

@@ -1,8 +1,55 @@
-# LAKESIDE MV STUDIO – ANDROID V2.3 (SOURCE)
+# LAKESIDE MV STUDIO – Android V2.5 (MÃ NGUỒN THỬ NGHIỆM)
 
-Phiên bản Android thử nghiệm, tiếp tục từ V2.2 đã làm Preview cố định. **Windows V5.3.2 được giữ nguyên.**
+Ngày cập nhật: 12/12/2026. Tiếp tục trực tiếp từ mã Android V2.4, KHÔNG thay đổi Windows V5.3.2.
 
-## Cách dùng chức năng mới
+## Sửa trực tiếp theo phản hồi trên Xiaomi
+
+1. **Chạm vào logo trong Preview**: logo được chọn (viền vàng) và kéo bằng ngón tay; không cần mở bảng số.
+2. **Chế độ CHỈNH LOGO**: cho phép kéo trên bất kỳ điểm nào trong Preview để điều khiển logo nhỏ/ở góc. Khi đặt ngón tay xuống logo KHÔNG nhảy; chỉ di chuyển theo độ dịch khi kéo.
+3. **Ba ô logo dễ nhìn**: kích thước, X, Y nằm trên ba dòng có nhãn.
+4. **Khi bật bàn phím số**: cửa sổ chỉnh sửa đổi chiều cao theo IME, Preview thu nhỏ tạm nhưng vẫn ở phía trên; phần công cụ tự cuộn đưa ô đang nhập lên vùng nhìn thấy. Khi tắt bàn phím Preview trở về kích cỡ bình thường.
+5. **Giữ Preview cố định khi cuộn bình thường**, giữ X/Y/Scale cho hình gốc và cặp MP3–MP4 được chọn như các phiên bản trước.
+6. Workflow GitHub Actions chạy thêm `tests/test_logo_keyboard_ui.py`, xuất artifact `Lakeside-MV-Studio-Android-V2-5-debug-APK`.
+
+## Trạng thái kiểm chứng
+
+Đã kiểm thử cú pháp và logic trên máy host cùng mô hình kéo logo/cửa sổ bàn phím, xem `KET_QUA_KIEM_THU_ANDROID_V2_5.md`. **Chưa có APK V2.5 build hoặc kiểm thử trực tiếp trên Xiaomi tại thời điểm giao source.** Các kiểm tra cấu trúc KHÔNG chứng minh bàn phím Xiaomi hiện đúng; phải cài APK rồi chạm/kéo và nhập số thật.
+
+## Cách tạo APK mới
+
+Giải nén file ZIP, sao chép nội dung vào root repository `Lakeside-MV-Studio-Android` (không chạm `.git`), GitHub Desktop Commit `Android V2.5 - Logo drag and keyboard` rồi Push origin; vào Actions, đợi build Success, tải `Lakeside-MV-Studio-Android-V2-5-debug-APK`, giải nén ZIP để lấy `app-debug.apk`.
+
+## Lịch sử bản V2.4 trở về trước
+
+# LAKESIDE MV STUDIO – ANDROID V2.4 (MÃ NGUỒN THỬ NGHIỆM)
+
+**Yêu cầu bắt buộc người dùng đã chốt từ đầu:** Chọn xuất **một cặp, vài cặp hoặc tất cả** trong chế độ ghép MP3–MP4 hàng loạt. V2.3 còn thiếu; V2.4 sửa giao diện, bước xác nhận và tác vụ FFmpeg.
+
+## Sử dụng chức năng chọn cặp V2.4
+
+1. Vào **① GHÉP MP3 – MP4 THEO TỪNG CẶP**, nạp MP3/MP4.
+2. Tích **XUẤT CẶP 01**; bỏ tích các cặp không muốn xuất. Có **CHỌN TẤT CẢ** và **BỎ CHỌN TẤT CẢ**.
+3. Xem ngay **Đã chọn x/n cặp · Dự kiến y MV**. Muốn 1 file: chọn 1 cặp và 1 tỷ lệ 16:9 **hoặc** 9:16.
+4. Bấm **KIỂM TRA CẶP ĐÃ CHỌN & XUẤT MV**, kiểm lại tên chỉ các cặp đã tích và xác nhận.
+
+Cặp bỏ chọn không tạo tác vụ FFmpeg. Chỉ kiểm tra tính hợp lệ và trùng MP4 giữa những cặp đã tích; cặp bỏ tích được phép chưa ghép xong. Lựa chọn được lưu theo MP3, nên đổi thứ tự không chọn nhầm. Bản nâng cấp từ V2.3 mặc định tích mọi cặp như trước.
+
+## Chức năng giữ nguyên
+
+- Preview cố định khi cuộn; nút Back/vuốt Back; crop X/Y, Scale 50–180%, zoom mặc định 100%, kéo hình/logo.
+- Tốc độ hình 0,5× mặc định; âm thanh từ MP3 gốc; 16:9/9:16; dựng một MV, nhiều MV, Shorts, Collection.
+- Có tiến độ/ETA, nhật ký; QA file và MediaStore (cần kiểm chứng trên điện thoại thật).
+- **Windows V5.3.2 không thay đổi**, file tham chiếu ở `reference/` giữ nguyên.
+
+## Kết quả và giới hạn
+
+Đã chạy kiểm thử lõi/cú pháp Java, kiểm tra logic 3 cặp → chọn 1/2/3 và không chọn cặp; kiểm tra wiring UI → chọn cặp → vòng lặp xuất; kiểm tra giao diện Preview và crop X/Y/Scale. Chi tiết ở `KET_QUA_KIEM_THU_ANDROID_V2_4.md`.
+
+**Chưa chạy APK V2.4 trên Xiaomi và chưa xác nhận xuất MP4 thật.** GitHub Actions và QA điện thoại bắt buộc trước khi coi là hoàn thành.
+
+## Lịch sử chức năng V2.3
+
+
 Mở phần **Sửa** của clip → Preview ở trên không cuộn đi.
 Ở dưới có:
 - **X** và **Y**: thanh kéo 0–100% + ô nhập %.

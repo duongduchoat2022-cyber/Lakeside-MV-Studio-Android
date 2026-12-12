@@ -60,7 +60,7 @@ for name,height in [("Compact phone",640),("Small phone",700),("Typical phone",8
         scrolled_control_y=fixed_preview_top+image+25+38+20+48-offset
         check(fixed_preview_top==152 and scrolled_control_y+offset>fixed_preview_top,
               f"{name}: scroll offset {offset} does not displace preview")
-check("versionCode 5" in (root/"app/build.gradle").read_text(),"V2.3 versionCode increased")
-check("Lakeside-MV-Studio-Android-V2-3-debug-APK" in (root/".github/workflows/build-debug-apk.yml").read_text(),"Artifact named V2.3")
+check("versionCode 7" in (root/"app/build.gradle").read_text(),"V2.5 versionCode increased")
+check("Lakeside-MV-Studio-Android-V2-5-debug-APK" in (root/".github/workflows/build-debug-apk.yml").read_text(),"Artifact named V2.5")
 print(f"PREVIEW_UI_HOST_CHECKS_PASSED={passed}")
 print("NOT VERIFIED: real touch/scroll/IME rendering on an Android device.")
