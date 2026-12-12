@@ -159,3 +159,7 @@ Chi tiết: SIMULATION_EXTENDED_2026-12-09.md.
 - QA host: chạy lại kiểm tra lõi, cấu trúc UI cũ và kiểm tra 28 hợp đồng logo/IME mới. Chưa có bằng chứng APK V2.5 chạy trên Xiaomi hoặc phím ảo thực tế có hoạt động đúng.
 - Bước tiếp theo trên thiết bị: mở Sửa clip, chạm chính logo và rê, chọn CHỈNH LOGO kéo từ giữa khung, nhập X/Y khi bàn phím số đang mở, kiểm preview 16:9/9:16, lưu rồi mở lại xem tọa độ; chỉ sau đó kiểm xuất một MV thật, QA file.
 - Windows V5.3.2 giữ nguyên.
+
+
+## 2026-12-12 – Android V2.5.4
+Phản hồi ảnh từ Xiaomi: phím Back trên một số menu phải bấm nhiều lần; đồng hồ Android chồng vào header; `MV + Shorts` cắt chữ. Nguyên nhân bố cục: không xử lý status-bar insets với targetSdk35; các hàng nút 3 cột cố định 48dp. Đã chỉnh thanh trạng thái, vùng bấm, logging sự kiện, nút chữ dài tự giãn, thử mô hình nhiều cỡ màn hình. Chưa có QA thiết bị, không khẳng định hết lỗi cảm ứng. `SUA_LOI_ANDROID_V2_5_4.md` lưu nguyên nhân, kiểm thử và giới hạn. FFmpeg và bản Windows V5.3.2 giữ nguyên.

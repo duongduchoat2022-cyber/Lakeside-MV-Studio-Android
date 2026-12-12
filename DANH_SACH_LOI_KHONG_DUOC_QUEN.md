@@ -87,3 +87,8 @@ Tình trạng: **đã lập trình, đạt mô phỏng; chưa QA Android**.
 - [ ] Bấm X/Y logo ở cuối danh sách, bàn phím bật không che ô nhập; cuộn lên đúng ô; đóng bàn phím Preview trở lại.
 - [ ] Kiểm cả 16:9 và 9:16, nút Back, Lưu chỉnh sửa, và mở lại thông số vẫn còn.
 - [ ] Xuất thực tế ít nhất 1 MP4, phát được đầu/giữa/cuối và lưu Gallery; test host không thay thế.
+
+
+## Hai lỗi bổ sung từ ảnh Xiaomi 12/12/2026 – V2.5.4
+- [ ] Bấm nút Back **một lần** ở 8 màn hình, không cần thử 5–7 lần; vùng bấm không nằm dưới đồng hồ/status bar. Đã sửa bố cục trong mã, CHƯA kiểm trên máy thật.
+- [ ] Chữ **MV + Shorts**, **Sửa hình / logo**, **Chỉnh hình**, tên MV dài, và các nút Chỉ MV/Chỉ Shorts hiển thị đủ trên màn 320–420dp và font to. Host mô phỏng đạt, CHƯA kiểm trên máy thật.

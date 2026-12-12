@@ -1,3 +1,9 @@
+# LAKESIDE MV STUDIO – ANDROID V2.5.4 (mã nguồn chưa thử trên máy)
+
+Kế thừa bản V2.5.3. **Sửa nút Back ở vùng thanh trạng thái và chữ bị cắt** trên các menu. Không thay đổi thuật toán xuất MV đã chạy tốt. Chi tiết `SUA_LOI_ANDROID_V2_5_4.md`.
+
+**Lưu ý: mô phỏng ≠ thao tác chạm trên Xiaomi.** Cần build GitHub Actions và QA thật.
+
 # LAKESIDE MV STUDIO – Android V2.5.3 (BẢN SỬA NÚT BACK)
 
 **Ngày 12/12/2026.** Kế thừa chính xác mã nguồn V2.5.2 và giữ lại toàn bộ chức năng xóa nguồn MP3/MP4. **Không sửa Windows V5.3.2.**

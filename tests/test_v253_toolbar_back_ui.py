@@ -11,15 +11,15 @@ nav=(root/"app/src/main/java/vn/lakeside/mvstudio/core/NavigationPolicy.java").r
 policy=(root/"app/src/main/java/vn/lakeside/mvstudio/core/SourceManagementPolicy.java").read_text(encoding="utf-8")
 checks={
     "dedicated Back button with direct callback": "back.setOnClickListener(toolbarBack);" in src and
-        "header.setOnClickListener(toolbarBack);" in src and
+        "header.setOnClickListener(toolbarBack);" not in src and
         "toolbarBack=clicked -> onToolbarBack(target)" in src,
     "toolbar outside ScrollView": src.index("root.addView(header") < src.index("root.addView(sv"),
-    "Back button at least 56dp": "back.setMinimumHeight(dp(56))" in src,
+    "Back button at least 56dp": "back.setMinimumHeight(dp(60))" in src,
     "system Back unchanged": "onBackInvoked()" in src and "onBackPressed()" in src,
     "system Back preserves policy": "NavigationPolicy.back(screen)" in src and "EXIT_CONFIRM" in nav,
     "toolbar screen-specific handler": "ToolbarNavigationPolicy.destination(visibleScreen)" in src,
     "on-device back click check": "tested.performClick()" in src and
-        "TỰ KIỂM TRA NÚT BACK CỦA 8 MENU" in src,
+        "KIỂM TRA LỆNH BACK – 8 MENU" in src,
     "all top-level screens rendered": all('case "'+x+'"'+":" in src for x in
         ("PAIRS","MUSIC","TIMELINE","SHORT","CHOICE","COLLECTION","FILES","SETTINGS")),
     "source manager on PAIRS": "sources.addView(sourceManagerButton());" in src,

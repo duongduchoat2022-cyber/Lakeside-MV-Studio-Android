@@ -64,8 +64,8 @@ gradle=(root/"app/build.gradle").read_text()
 code_match=re.search(r"\bversionCode\s+(\d+)",gradle)
 check(code_match is not None and int(code_match.group(1))>=7,
       "Android versionCode is at least 7")
-check("Lakeside-MV-Studio-Android-V2-5-3-debug-APK" in
+check("Lakeside-MV-Studio-Android-V2-5-4-debug-APK" in
       (root/".github/workflows/build-debug-apk.yml").read_text(),
-      "Artifact named V2.5.3 toolbar Back fix")
+      "Artifact named V2.5.4 Back / labels fix")
 print(f"PREVIEW_UI_HOST_CHECKS_PASSED={passed}")
 print("NOT VERIFIED: real touch/scroll/IME rendering on an Android device.")

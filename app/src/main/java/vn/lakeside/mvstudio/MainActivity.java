@@ -147,12 +147,19 @@ public class MainActivity extends Activity {
         b.setOnClickListener(v->{if(working&&!label.equals("HỦY XUẤT")&&!label.startsWith("❮")){toast("Đang xuất, hãy chờ hoàn tất hoặc hủy");return;}callback.run();});
         return b;
     }
+    /** V2.5.4: Allow long labels to wrap without being clipped by a fixed 48/52dp height. */
     private void action(String label,Runnable r){
-        Button b=btn(label,r,true);LinearLayout.LayoutParams p=new LinearLayout.LayoutParams(-1,dp(52));
+        Button b=btn(label,r,true);
+        b.setMinHeight(dp(52));
+        b.setPadding(dp(10),dp(10),dp(10),dp(10));
+        LinearLayout.LayoutParams p=new LinearLayout.LayoutParams(-1,-2);
         p.setMargins(0,dp(8),0,dp(6));page.addView(b,p);
     }
     private void addHalf(LinearLayout r,Button b){
-        LinearLayout.LayoutParams p=new LinearLayout.LayoutParams(0,dp(48),1);
+        b.setMinHeight(dp(52));
+        b.setPadding(dp(4),dp(8),dp(4),dp(8));
+        b.setMaxLines(3);
+        LinearLayout.LayoutParams p=new LinearLayout.LayoutParams(0,-2,1);
         p.setMargins(dp(2),0,dp(2),0);r.addView(b,p);
     }
     private EditText edit(String value,boolean numeric){
@@ -171,19 +178,29 @@ public class MainActivity extends Activity {
     private void render(String target){
         screen=target;
         toolbarBackControl=null;
+        long renderStarted=android.os.SystemClock.uptimeMillis();
         LinearLayout root=vertical();
         root.setBackgroundColor(0xfff5f8fd);
+        // Target SDK 35: Android 15+ enforces edge-to-edge. The screenshot of
+        // V2.5.3 shows system clock/icons behind our header, overlapping Back's
+        // upper hit area. Respect system bars instead of drawing toolbar under them.
+        if(Build.VERSION.SDK_INT>=35){
+            root.setOnApplyWindowInsetsListener((view,insets)->{
+                android.graphics.Insets top=insets.getInsets(WindowInsets.Type.statusBars());
+                android.graphics.Insets nav=insets.getInsets(WindowInsets.Type.navigationBars());
+                view.setPadding(top.left,top.top,top.right,nav.bottom);
+                return insets;
+            });
+        }
         LinearLayout header=row();
         header.setPadding(dp(12),dp(12),dp(12),dp(6));
         header.setBackgroundColor(0xfff5f8fd);
         header.setElevation(dp(8));
         if(!target.equals("HOME")) {
             // Match the visible page, not the global mutable "screen" field.
-            // The whole header is tappable so slightly off-target taps still work.
+            // One unambiguous click target; don't attach a second overlapping
+            // listener to the whole header (which contains the screen title).
             View.OnClickListener toolbarBack=clicked -> onToolbarBack(target);
-            header.setClickable(true);
-            header.setContentDescription("Quay lại màn hình chính");
-            header.setOnClickListener(toolbarBack);
             Button back=new Button(this);
             back.setText("❮  Quay lại");
             back.setAllCaps(false);
@@ -192,10 +209,18 @@ public class MainActivity extends Activity {
             back.setTypeface(null,1);
             back.setBackground(bg(LIGHT,12));
             back.setContentDescription("Quay lại màn hình chính");
-            back.setMinimumHeight(dp(56));
+            back.setMinimumHeight(dp(60));
+            back.setPadding(dp(8),0,dp(8),0);
+            back.setOnTouchListener((view,event)->{
+                if(event.getActionMasked()==MotionEvent.ACTION_DOWN)
+                    android.util.Log.d("LKS_NAV","Back TOUCH DOWN "+target);
+                if(event.getActionMasked()==MotionEvent.ACTION_UP)
+                    android.util.Log.d("LKS_NAV","Back TOUCH UP "+target);
+                return false; // Keep Android's normal Button click behavior.
+            });
             back.setOnClickListener(toolbarBack);
             toolbarBackControl=back;
-            header.addView(back,new LinearLayout.LayoutParams(dp(132),dp(56)));
+            header.addView(back,new LinearLayout.LayoutParams(dp(132),dp(60)));
         }
         TextView title=text(target.equals("HOME")?"Lakeside MV Studio":
             target.equals("PAIRS")?"Ghép từng cặp MP3 – MP4":target.equals("MUSIC")?"Dựng một MV":target.equals("TIMELINE")?"Cắt clip & Timeline":
@@ -241,6 +266,9 @@ public class MainActivity extends Activity {
         }
         root.addView(footer,new LinearLayout.LayoutParams(-1,-2));
         setContentView(root);
+        if(Build.VERSION.SDK_INT>=35)root.requestApplyInsets();
+        android.util.Log.d("LKS_LAYOUT","render "+target+" took "+
+            (android.os.SystemClock.uptimeMillis()-renderStarted)+" ms");
     }
     private void say(String msg){runOnUiThread(()->{if(status!=null)status.setText(msg);});}
     private void showHome(){
@@ -602,14 +630,17 @@ public class MainActivity extends Activity {
                         updateClipInfo.run();updateReadiness.run();persist();
                     }
                 });
-                LinearLayout actions=row();
-                addHalf(actions,btn("✎ Sửa hình / logo",()->{
+                // Full-width label avoids clipping "Sửa hình / logo" on narrow phones.
+                Button editClip=btn("✎ SỬA HÌNH / LOGO",()->{
                     Clip c=clipForSong(song);
                     if(c==null){toast("Chọn clip MP4 trước.");return;}
                     clipDialog(c);
-                },false));
-                addHalf(actions,btn("▲ Lên",()->moveSong(rowIndex,-1),false));
-                addHalf(actions,btn("▼ Xuống",()->moveSong(rowIndex,1),false));
+                },false);
+                editClip.setMinHeight(dp(52));
+                panel.addView(editClip,new LinearLayout.LayoutParams(-1,-2));
+                LinearLayout actions=row();
+                addHalf(actions,btn("▲ Chuyển lên",()->moveSong(rowIndex,-1),false));
+                addHalf(actions,btn("▼ Chuyển xuống",()->moveSong(rowIndex,1),false));
                 panel.addView(actions);
                 section(panel);
             }
@@ -705,9 +736,16 @@ public class MainActivity extends Activity {
         small("Đúng V5.2: 1 bài nhạc × N clip, mỗi clip xuất một MV độc lập.");
         inputSources(true,true);showRatio();
         label("Chế độ xuất");
-        LinearLayout rr=row();
+        // V2.5.4: Three equal columns at 48dp clipped "MV + Shorts" on Xiaomi.
+        // The combined mode gets a full-width button; shorter modes share row 2.
         String[] modes={"MV + Shorts","Chỉ MV","Chỉ Shorts"};
-        for(int i=0;i<3;i++){final int v=i;
+        Button combined=btn((choiceWhat==0?"● ":"")+modes[0],()->{
+            choiceWhat=0;persist();render("CHOICE");
+        },choiceWhat==0);
+        combined.setMinHeight(dp(52));
+        page.addView(combined,new LinearLayout.LayoutParams(-1,-2));
+        LinearLayout rr=row();
+        for(int i=1;i<3;i++){final int v=i;
             addHalf(rr,btn((i==choiceWhat?"● ":"")+modes[i],
                 ()->{choiceWhat=v;persist();render("CHOICE");},choiceWhat==i));
         }
@@ -732,18 +770,19 @@ public class MainActivity extends Activity {
         for(int i=0;i<collection.size();i++){
             final int at=i;
             Entry e=collection.get(i);
-            LinearLayout rr=row();
+            // Long Collection filenames used to be squeezed beside three icons
+            // into a fixed 50dp row. Put the whole filename on its own line.
             Button b=btn((i+1)+". "+e.name,()->{selectedCollection=at;render("COLLECTION");},i==selectedCollection);
-            rr.addView(b,new LinearLayout.LayoutParams(0,dp(50),1));
-            rr.addView(btn("↑",()->moveCollection(at,at-1),false),
-                new LinearLayout.LayoutParams(dp(48),dp(48)));
-            rr.addView(btn("↓",()->moveCollection(at,at+1),false),
-                new LinearLayout.LayoutParams(dp(48),dp(48)));
-            rr.addView(btn("×",()->{
+            b.setMinHeight(dp(52));
+            b.setPadding(dp(10),dp(8),dp(10),dp(8));
+            page.addView(b,new LinearLayout.LayoutParams(-1,-2));
+            LinearLayout rr=row();
+            addHalf(rr,btn("▲ Lên",()->moveCollection(at,at-1),false));
+            addHalf(rr,btn("▼ Xuống",()->moveCollection(at,at+1),false));
+            rr.addView(btn("× XÓA",()->{
                 Entry removed=collection.remove(at);new File(removed.path).delete();
                 selectedCollection=0;persist();render("COLLECTION");
-            },false),
-                new LinearLayout.LayoutParams(dp(44),dp(48)));
+            },false),new LinearLayout.LayoutParams(dp(90),-2));
             // Drag and drop also available, up/down are always accessible.
             b.setOnLongClickListener(v->{
                 android.content.ClipData data=android.content.ClipData.newPlainText("index",Integer.toString(at));
@@ -1370,17 +1409,18 @@ public class MainActivity extends Activity {
             }
         }
         render(restore);
-        String details=result.length()==0?"Cả 8 nút đều gọi được lệnh quay về Trang chủ.":
+        String details=result.length()==0?"8/8 lệnh điều hướng về Trang chủ xử lý được.":
             result.toString();
         new AlertDialog.Builder(this)
-            .setTitle("Kiểm tra nút Quay lại: "+passed+"/8")
-            .setMessage(details+"\n\nĐây là kiểm thử nhấn nút bằng phần mềm trên chính điện thoại. "
-                +"Anh vẫn cần thử chạm nút Back bằng tay ở các menu.")
+            .setTitle("Kiểm tra LỆNH Back: "+passed+"/8")
+            .setMessage(details+"\n\nCHỈ KIỂM TRA LỆNH bằng performClick(). "
+                +"KHÔNG đo cảm ứng/vùng bấm hoặc độ trễ. "
+                +"Cần thử chạm tay ở từng menu để xác minh.")
             .setPositiveButton("Đóng",null).show();
     }
     private void showSettings(){
         label("Kiểm tra điều hướng");
-        action("TỰ KIỂM TRA NÚT BACK CỦA 8 MENU",()->runToolbarBackSelfTest());
+        action("KIỂM TRA LỆNH BACK – 8 MENU",()->runToolbarBackSelfTest());
         label("Kiểm tra bộ xử lý");
         small("FFmpegKitNext 9.0.2 · ARM64 · libx264 · xfade/acrossfade.");
         action("KIỂM TRA FFmpeg TRÊN MÁY",()->{
