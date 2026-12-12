@@ -35,6 +35,12 @@ jobs:
         with:
           gradle-version: '8.11.1'
 
+      - name: Run host regression tests (Core + sticky preview + XY Scale)
+        run: |
+          bash tests/run_host_checks.sh
+          python3 -S tests/test_fixed_preview_ui.py
+          python3 -S tests/test_xy_scale_ui.py
+
       - name: Build installable debug APK
         run: gradle --no-daemon --stacktrace :app:assembleDebug
 
@@ -46,7 +52,7 @@ jobs:
       - name: Upload APK
         uses: actions/upload-artifact@v4
         with:
-          name: Lakeside-MV-Studio-Android10-ARM64-V0-2-debug-APK
+          name: Lakeside-MV-Studio-Android-V2-3-debug-APK
           path: app/build/outputs/apk/debug/app-debug.apk
           if-no-files-found: error
           retention-days: 7

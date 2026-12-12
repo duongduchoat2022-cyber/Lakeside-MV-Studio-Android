@@ -7,8 +7,8 @@ android {
         applicationId 'vn.lakeside.mvstudio'
         minSdk 29
         targetSdk 35
-        versionCode 2
-        versionName '0.2-alpha-rework'
+        versionCode 5
+        versionName '2.3-alpha-xy-scale'
         ndk { abiFilters 'arm64-v8a' }
     }
     compileOptions {

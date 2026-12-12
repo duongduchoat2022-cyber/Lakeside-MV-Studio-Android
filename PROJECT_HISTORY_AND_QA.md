@@ -63,3 +63,21 @@ Chi tiết: SIMULATION_EXTENDED_2026-12-09.md.
 - Kiểm chứng Maven Central có `io.github.pisces312:ffmpeg-kit-next:9.0.2` chứa libx264; phụ thuộc Android chưa được biên dịch/cài tại môi trường này.
 - Thêm GitHub Actions workflow để có đường biên dịch Gradle trong môi trường có SDK.
 - Thử tại đây: `java` và `ffmpeg` có, `gradle`, `sdkmanager`, `adb`, `android.jar` không có. **Chưa sinh APK, chưa kiểm thử điện thoại**.
+
+
+## Android V2.2 – 12/12/2026
+- Kế thừa toàn bộ bản sửa V2.1.
+- Chỉ thay đổi layout của cửa sổ Sửa clip: Preview cố định, công cụ cuộn riêng, nút Lưu/Hủy cố định; kích thước Preview thích ứng chiều cao điện thoại.
+- Đưa test cấu trúc UI/bố cục 5 cỡ máy và 4 vị trí cuộn vào GitHub Actions.
+- Chưa biên dịch APK V2.2 trong phiên, chưa chạy mô phỏng Android có màn hình, chưa đạt QA trên Xiaomi.
+
+
+## Android V2.3 – 12/12/2026 – X/Y + Scale video nguồn
+- Nguồn: Android V2.2, không làm lại từ đầu; `reference/` Windows V5.3.2 không thay đổi.
+- Phản hồi: Preview cố định tốt nhưng chưa thể dịch crop Y; muốn điều chỉnh kích thước (Scale) video gốc mà vẫn giữ mặc định hiện nay.
+- Sửa: thêm Crop X/Y thanh kéo + nhập %, KÉO HÌNH / KÉO LOGO có chế độ riêng, SCALE 50–180% mặc định 100%, CĂN GIỮA X/Y, nhãn chỉ trục đang vừa khít.
+- Thống nhất geometry chung cho Preview và FFmpeg (trực tiếp / chu kỳ nhanh); nhớ Y vào cấu hình, copy Clip; video ảnh preview dọc giữ đúng tỷ lệ nguồn.
+- Giữ sticky preview/scroll controls, nút Lưu/Hủy, Back, bitrate cấu hình ~10Mbps, FFmpeg, logo gốc; Windows không chỉnh.
+- Đã kiểm thử: `run_host_checks.sh`, `test_fixed_preview_ui.py`, `test_xy_scale_ui.py`, ảnh FFmpeg 9:16 & 16:9 X/Y khác nhau.
+- Chưa kiểm thử: Android SDK APK build, kéo tay trên Xiaomi, xuất MV/âm thanh/bitrate/MediaStore.
+- Việc tiếp theo: GitHub Actions build APK V2.3, cài máy thật, thử X/Y/Scale trên clip nguồn, thử xuất 1 MP4 kiểm đầu/giữa/cuối.

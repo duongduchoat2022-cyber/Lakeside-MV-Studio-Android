@@ -100,20 +100,43 @@ public final class PhoneStorage {
         if(uri==null)throw new IOException("MediaStore không tạo được file.");
         boolean ok=false;
         try{
+            // MediaStore.SIZE may be stale while IS_PENDING=1 on some Android providers.
+            // Hash the copy as it is written. If the provider reports a different SIZE,
+            // verify the *actual saved bytes* through ContentResolver, not the index.
+            final long expectedBytes=source.length();
+            java.security.MessageDigest copiedHash=
+                java.security.MessageDigest.getInstance("SHA-256");
             try(InputStream in=new FileInputStream(source);
                 OutputStream out=ctx.getContentResolver().openOutputStream(uri,"w")){
                 if(out==null)throw new IOException("Không ghi được thư viện video.");
                 byte[] buf=new byte[1<<20];int k;long written=0;
-                while((k=in.read(buf))!=-1){out.write(buf,0,k);written+=k;}
+                while((k=in.read(buf))!=-1){
+                    if(k==0)continue;
+                    out.write(buf,0,k);
+                    copiedHash.update(buf,0,k);
+                    written+=k;
+                }
                 out.flush();
-                if(written!=source.length())throw new IOException("Số byte lưu không khớp.");
+                if(written!=expectedBytes)
+                    throw new IOException("Lỗi chép MP4: ghi "+written+
+                        " byte, file nguồn "+expectedBytes+" byte.");
             }
-            long saved=-1;
+            long indexedBytes=-1;
             try(Cursor cur=ctx.getContentResolver().query(uri,
                 new String[]{MediaStore.Video.Media.SIZE},null,null,null)){
-                if(cur!=null&&cur.moveToFirst())saved=cur.getLong(0);
+                if(cur!=null&&cur.moveToFirst()&&!cur.isNull(0))
+                    indexedBytes=cur.getLong(0);
+            }catch(Exception ignored){
+                // Index metadata is not authoritative while the entry is pending.
             }
-            if(saved!=source.length())throw new IOException("Đọc lại file: dung lượng không khớp!");
+            if(indexedBytes!=expectedBytes){
+                // False SIZE mismatches must not reject a complete video.
+                try(InputStream check=ctx.getContentResolver().openInputStream(uri)){
+                    vn.lakeside.mvstudio.core.ReadbackVerifier.verify(
+                        check,expectedBytes,copiedHash.digest(),indexedBytes);
+                }
+                // The on-disk bytes and SHA-256 match; continue duration/frame QA.
+            }
             MediaMetadataRetriever retriever=new MediaMetadataRetriever();
             try{
                 retriever.setDataSource(ctx,uri);

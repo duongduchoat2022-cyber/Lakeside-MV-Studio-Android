@@ -9,6 +9,7 @@ import android.graphics.Canvas;
 import android.graphics.Paint;
 import android.graphics.RectF;
 import android.graphics.drawable.GradientDrawable;
+import android.graphics.drawable.BitmapDrawable;
 import android.net.Uri;
 import android.database.Cursor;
 import android.provider.MediaStore;
@@ -380,8 +381,10 @@ public class MainActivity extends Activity {
                 Runnable updateClipInfo=()->{
                     Clip attached=clipForSong(song);
                     clipInfo.setText(attached==null?"CHƯA GHÉP MP4":
-                        String.format(Locale.US,"Tốc độ: %.2f× · Zoom: %d%% · Crop X: %.0f%%",
-                            attached.speed,attached.zoomPercent,attached.cropX*100));
+                        String.format(Locale.US,
+                            "Tốc độ: %.2f× · Scale: %d%% · X: %.0f%% · Y: %.0f%%",
+                            attached.speed,attached.zoomPercent,
+                            attached.cropX*100,attached.cropY*100));
                 };
                 panel.addView(clipInfo);
                 updateClipInfo.run();
@@ -605,30 +608,44 @@ public class MainActivity extends Activity {
     }
 
     /**
-     * Draw crop and the *original* approved logo onto an actual video frame.
-     * Geometry mirrors FfmpegPlanner.Geo including fixed cropX and output-relative logo.
+     * Render original video with the SAME fixed X/Y/Scale geometry as FFmpeg.
+     * Geometry is computed at output resolution then mapped into the preview.
+     * Moving the crop does not change between video loops.
      */
     private void drawClipPreview(ImageView view,Bitmap frame,Clip clip,int aspect,
-                                 double cropX,int zoom,double logoPct,int logoX,int logoY){
+                                 double cropX,double cropY,int scalePercent,
+                                 double logoPct,int logoX,int logoY){
         if(frame==null)return;
         int pw=aspect==Aspect.H?640:360,ph=aspect==Aspect.H?360:640;
-        Bitmap result=Bitmap.createBitmap(pw,ph,Bitmap.Config.ARGB_8888);
+        int dw=Aspect.width(aspect),dh=Aspect.height(aspect);
+        CropGeometry.Placement g=CropGeometry.calculate(
+            clip.width,clip.height,dw,dh,scalePercent,cropX,cropY);
+        Bitmap result=null;
+        // Reuse preview pixels during finger drag to avoid repeated ~1MB allocations.
+        if(view.getDrawable() instanceof BitmapDrawable){
+            Bitmap prior=((BitmapDrawable)view.getDrawable()).getBitmap();
+            if(prior!=null&&!prior.isRecycled()&&prior.isMutable()&&
+               prior.getWidth()==pw&&prior.getHeight()==ph)result=prior;
+        }
+        boolean newBuffer=(result==null);
+        if(newBuffer)result=Bitmap.createBitmap(pw,ph,Bitmap.Config.ARGB_8888);
         Canvas canvas=new Canvas(result);canvas.drawColor(Color.BLACK);
         Paint paint=new Paint(Paint.ANTI_ALIAS_FLAG|Paint.FILTER_BITMAP_FLAG);
-        int sw=frame.getWidth(),sh=frame.getHeight();
-        double multiplier=Math.max((double)pw/sw,(double)ph/sh)*zoom/100.0;
-        float fw=(float)(sw*multiplier),fh=(float)(sh*multiplier);
-        if(zoom<100){
-            // Low-resolution enlargement approximates the blurred-fill preview.
-            float backgroundScale=(float)Math.max((double)pw/sw,(double)ph/sh);
-            float bw=sw*backgroundScale,bh=sh*backgroundScale;
-            canvas.drawBitmap(frame,null,new RectF((pw-bw)/2,(ph-bh)/2,
+        if(scalePercent<100){
+            // Reduced-resolution background approximates the actual FFmpeg blur.
+            double cover=Math.max((double)pw/clip.width,(double)ph/clip.height);
+            float bw=(float)(clip.width*cover),bh=(float)(clip.height*cover);
+            Bitmap tiny=Bitmap.createScaledBitmap(frame,
+                Math.max(8,frame.getWidth()/24),Math.max(8,frame.getHeight()/24),true);
+            canvas.drawBitmap(tiny,null,new RectF((pw-bw)/2,(ph-bh)/2,
                 (pw+bw)/2,(ph+bh)/2),paint);
-            canvas.drawColor(0x44000000);
+            tiny.recycle();
+            canvas.drawColor(0x33000000);
         }
-        float left=zoom>=100?(pw-fw)*(float)cropX:(pw-fw)/2;
-        float top=zoom>=100?(ph-fh)*(float)clip.cropY:(ph-fh)/2;
-        canvas.drawBitmap(frame,null,new RectF(left,top,left+fw,top+fh),paint);
+        float sx=(float)pw/dw,sy=(float)ph/dh;
+        float left=g.x*sx,top=g.y*sy;
+        canvas.drawBitmap(frame,null,new RectF(left,top,
+            left+g.width*sx,top+g.height*sy),paint);
         if(!logoPath.isEmpty()){
             if(logoPreviewCache==null||!logoPath.equals(logoPreviewCachePath)){
                 if(logoPreviewCache!=null&&!logoPreviewCache.isRecycled())logoPreviewCache.recycle();
@@ -637,52 +654,93 @@ public class MainActivity extends Activity {
             }
             Bitmap logo=logoPreviewCache;
             if(logo!=null){
-                int dw=Aspect.width(aspect),dh=Aspect.height(aspect);
                 float side=(float)(pw*logoPct/100.0);
-                float x=(float)logoX*pw/dw,y=(float)logoY*ph/dh;
+                float x=logoX*sx,y=logoY*sy;
                 canvas.drawBitmap(logo,null,new RectF(x,y,x+side,y+side),paint);
             }
         }
-        view.setImageBitmap(result);
+        if(newBuffer)view.setImageBitmap(result);
+        else view.invalidate();
     }
     private static double numeric(EditText e,double fallback){
         try{return Double.parseDouble(e.getText().toString().replace(',','.'));}
         catch(Exception ex){return fallback;}
     }
     private void clipDialog(Clip c){
-        ScrollView scroll=new ScrollView(this);
-        LinearLayout l=vertical();l.setPadding(dp(16),dp(8),dp(16),dp(8));
-        scroll.addView(l);
-        l.addView(text(c.displayName+" – Chỉnh ảnh & logo",18,true));
-        l.addView(text("Chạm/kéo trên ảnh để di chuyển logo. Crop luôn cố định trong MV.",13,false));
+        // V2.2: Two independent regions. The REAL preview remains visible while
+        // only the controls below can scroll; native dialog buttons stay at bottom.
+        LinearLayout root=vertical();
+        root.setPadding(dp(14),dp(4),dp(14),dp(4));
+        LinearLayout previewPanel=vertical();
+        root.addView(previewPanel,new LinearLayout.LayoutParams(-1,-2));
+        previewPanel.addView(text(c.displayName+" – Chỉnh ảnh & logo",17,true));
+        previewPanel.addView(text("Chọn KÉO HÌNH hoặc KÉO LOGO ngay dưới Preview. Chạm ngoài logo không làm logo nhảy.",12,false));
         ImageView image=new ImageView(this);
         image.setScaleType(ImageView.ScaleType.FIT_CENTER);
         image.setBackground(bg(0xff131a2b,12));
-        image.setContentDescription("Xem trước crop, zoom và logo thực từ clip nguồn");
-        l.addView(image,new LinearLayout.LayoutParams(-1,dp(270)));
-        TextView frameLabel=text("Đang lấy khung hình thực...",13,false);l.addView(frameLabel);
+        image.setContentDescription("Preview cố định: kéo hình theo X/Y hoặc giữ và kéo logo");
+        int screenHeightDp=(int)(getResources().getDisplayMetrics().heightPixels/
+            getResources().getDisplayMetrics().density);
+        // Keep the useful large preview on tall phones; reserve a usable
+        // scrolling editor viewport on compact phones.
+        int previewHeightDp=screenHeightDp<700?140:
+            Math.min(270,(int)(screenHeightDp*0.27f));
+        previewPanel.addView(image,new LinearLayout.LayoutParams(-1,dp(previewHeightDp)));
+        TextView frameLabel=text("Đang lấy khung hình thực...",13,false);
+        previewPanel.addView(frameLabel);
         SeekBar frameSeek=new SeekBar(this);frameSeek.setMax(4);frameSeek.setProgress(0);
-        l.addView(frameSeek);
-        l.addView(text("Xem nhiều thời điểm: 0% · 25% · 50% · 75% · 100% clip",12,false));
-        l.addView(text("Xem theo tỷ lệ xuất",14,true));
-        LinearLayout ratioRow=row();l.addView(ratioRow);
+        previewPanel.addView(frameSeek);
+        previewPanel.addView(text("Mốc: 0% · 25% · 50% · 75% · 100%  |  Tỷ lệ:",12,false));
+        LinearLayout ratioRow=row();previewPanel.addView(ratioRow);
+
+        // All editable controls are children of this ScrollView, NOT previewPanel.
+        ScrollView scroll=new ScrollView(this);
+        scroll.setFillViewport(false);
+        scroll.setVerticalScrollBarEnabled(true);
+        scroll.setScrollbarFadingEnabled(false);
+        LinearLayout l=vertical();
+        l.setPadding(dp(2),dp(8),dp(2),dp(16));
+        scroll.addView(l,new ScrollView.LayoutParams(-1,-2));
+        root.addView(scroll,new LinearLayout.LayoutParams(-1,0,1f));
+        l.addView(text("↓ CUỘN PHẦN CÔNG CỤ ĐỂ CHỈNH · PREVIEW GIỮ NGUYÊN",12,true));
         final int[] asp={ratioMode==0?Aspect.H:Aspect.V};
-        Button h=btn("16:9 NGANG",()->{},false),v=btn("9:16 DỌC",()->{},false);
-        addHalf(ratioRow,h);addHalf(ratioRow,v);
+        Button h=btn("16:9",()->{},false),v=btn("9:16",()->{},false);
+        Button dragModeButton=btn("KÉO HÌNH",()->{},false);
+        final int[] dragMode={0}; // 0: drag the source frame; 1: drag approved logo
+        addHalf(ratioRow,h);addHalf(ratioRow,v);addHalf(ratioRow,dragModeButton);
+        dragModeButton.setOnClickListener(v1->{
+            dragMode[0]=1-dragMode[0];
+            dragModeButton.setText(dragMode[0]==0?"KÉO HÌNH":"KÉO LOGO");
+        });
         EditText start=edit(String.format(Locale.US,"%.2f",c.start),true);
         EditText end=edit(String.format(Locale.US,"%.2f",c.end),true);
         EditText speed=edit(String.format(Locale.US,"%.2f",c.speed),true);
         l.addView(text("Bắt đầu (giây)",14,false));l.addView(start);
         l.addView(text("Kết thúc (giây)",14,false));l.addView(end);
         l.addView(text("Tốc độ hình – mặc định 0,5× (không thay đổi MP3)",14,true));l.addView(speed);
-        l.addView(text("Crop X cố định: trái ↔ phải",14,true));
+        l.addView(text("VỊ TRÍ HÌNH GỐC (cố định toàn MV)",14,true));
+        l.addView(text("X: trái ↔ phải (0–100%)",13,false));
         SeekBar crop=new SeekBar(this);crop.setMax(1000);
         crop.setProgress((int)Math.round(c.cropX*1000));l.addView(crop);
-        Button center=btn("CĂN GIỮA KHUNG HÌNH",()->crop.setProgress(500),false);l.addView(center);
-        l.addView(text("Zoom (%) – mặc định 100%",14,true));
+        EditText cropXInput=edit(Integer.toString((int)Math.round(c.cropX*100)),true);
+        l.addView(text("Tọa độ X (%) – có thể nhập số",12,false));l.addView(cropXInput);
+        l.addView(text("Y: lên ↕ xuống (0–100%)",13,false));
+        SeekBar cropY=new SeekBar(this);cropY.setMax(1000);
+        cropY.setProgress((int)Math.round(c.cropY*1000));l.addView(cropY);
+        EditText cropYInput=edit(Integer.toString((int)Math.round(c.cropY*100)),true);
+        l.addView(text("Tọa độ Y (%) – có thể nhập số",12,false));l.addView(cropYInput);
+        Button center=btn("CĂN GIỮA X/Y",()->{
+            cropXInput.setText("50");cropYInput.setText("50");
+            crop.setProgress(500);cropY.setProgress(500);
+        },false);l.addView(center);
+        l.addView(text("SCALE HÌNH VIDEO GỐC (%) – mặc định 100%",14,true));
+        l.addView(text("100% = phủ kín như bản cũ; >100% phóng to để crop X/Y; "+
+            "<100% thu nhỏ trên nền mờ. Với Scale 100%, chiều nào vừa khít sẽ không dịch được.",12,false));
         SeekBar zoom=new SeekBar(this);zoom.setMax(130);
         zoom.setProgress(c.zoomPercent-50);l.addView(zoom);
-        TextView zoomText=text("Zoom "+c.zoomPercent+"% · Crop X "+(int)(c.cropX*100)+"%",13,false);
+        EditText scaleInput=edit(Integer.toString(c.zoomPercent),true);
+        l.addView(text("Nhập Scale (%): 50–180",12,false));l.addView(scaleInput);
+        TextView zoomText=text("",13,true);
         l.addView(zoomText);
         l.addView(text("Logo Lakeside – kích thước (%) và tọa độ X, Y",14,true));
         EditText logoSize=edit("",true),logoX=edit("",true),logoY=edit("",true);
@@ -710,26 +768,69 @@ public class MainActivity extends Activity {
             int pos=frameSeek.getProgress();
             frameLabel.setText("Khung hình "+(pos*25)+"% thời lượng clip · "+
                 (asp[0]==Aspect.H?"16:9":"9:16"));
-            zoomText.setText("Zoom "+(zoom.getProgress()+50)+"% · Crop X "+
-                (int)(100*crop.getProgress()/1000.0)+"%");
+            double x=crop.getProgress()/1000.0,y=cropY.getProgress()/1000.0;
+            int currentScale=zoom.getProgress()+50;
+            CropGeometry.Placement placement=CropGeometry.calculate(
+                c.width,c.height,Aspect.width(asp[0]),Aspect.height(asp[0]),
+                currentScale,x,y);
+            zoomText.setText("Scale "+currentScale+"% · X "+Math.round(x*100)+
+                "% · Y "+Math.round(y*100)+"%"+
+                (placement.freeX(Aspect.width(asp[0]))==0?" · X đang vừa khít":"")+
+                (placement.freeY(Aspect.height(asp[0]))==0?" · Y đang vừa khít":""));
             Bitmap frame=frames[pos];
             if(frame!=null){
-                drawClipPreview(image,frame,c,asp[0],crop.getProgress()/1000.0,
-                    zoom.getProgress()+50,numeric(logoSize,6.0),
+                drawClipPreview(image,frame,c,asp[0],x,y,
+                    currentScale,numeric(logoSize,6.0),
                     (int)numeric(logoX,0),(int)numeric(logoY,0));
             }
         };
         loadFields.run();
         h.setOnClickListener(v1->{saveFields.run();asp[0]=Aspect.H;loadFields.run();refresh[0].run();});
         v.setOnClickListener(v1->{saveFields.run();asp[0]=Aspect.V;loadFields.run();refresh[0].run();});
+
+        // Sliders and numeric fields reflect the same edit state.
+        // Text input does not get overwritten halfway through typing.
         SeekBar.OnSeekBarChangeListener listener=new SeekBar.OnSeekBarChangeListener(){
-            public void onProgressChanged(SeekBar b,int progress,boolean from){refresh[0].run();}
+            public void onProgressChanged(SeekBar b,int progress,boolean from){
+                if(from){
+                    if(b==crop)cropXInput.setText(Integer.toString(Math.round(progress/10f)));
+                    if(b==cropY)cropYInput.setText(Integer.toString(Math.round(progress/10f)));
+                    if(b==zoom)scaleInput.setText(Integer.toString(progress+50));
+                }
+                refresh[0].run();
+            }
             public void onStartTrackingTouch(SeekBar b){}
             public void onStopTrackingTouch(SeekBar b){}
         };
         crop.setOnSeekBarChangeListener(listener);
+        cropY.setOnSeekBarChangeListener(listener);
         zoom.setOnSeekBarChangeListener(listener);
         frameSeek.setOnSeekBarChangeListener(listener);
+        cropXInput.addTextChangedListener(new TextWatcher(){
+            public void beforeTextChanged(CharSequence s,int st,int count,int after){}
+            public void onTextChanged(CharSequence s,int st,int before,int count){
+                double x=numeric(cropXInput,Double.NaN);
+                if(Double.isFinite(x)&&x>=0&&x<=100)crop.setProgress((int)Math.round(x*10));
+            }
+            public void afterTextChanged(Editable e){}
+        });
+        cropYInput.addTextChangedListener(new TextWatcher(){
+            public void beforeTextChanged(CharSequence s,int st,int count,int after){}
+            public void onTextChanged(CharSequence s,int st,int before,int count){
+                double y=numeric(cropYInput,Double.NaN);
+                if(Double.isFinite(y)&&y>=0&&y<=100)cropY.setProgress((int)Math.round(y*10));
+            }
+            public void afterTextChanged(Editable e){}
+        });
+        scaleInput.addTextChangedListener(new TextWatcher(){
+            public void beforeTextChanged(CharSequence s,int st,int count,int after){}
+            public void onTextChanged(CharSequence s,int st,int before,int count){
+                double value=numeric(scaleInput,Double.NaN);
+                if(Double.isFinite(value)&&value>=50&&value<=180)
+                    zoom.setProgress((int)Math.round(value)-50);
+            }
+            public void afterTextChanged(Editable e){}
+        });
         TextWatcher watcher=new TextWatcher(){
             public void beforeTextChanged(CharSequence s,int st,int c,int after){}
             public void onTextChanged(CharSequence s,int st,int before,int count){refresh[0].run();}
@@ -738,34 +839,100 @@ public class MainActivity extends Activity {
         logoSize.addTextChangedListener(watcher);
         logoX.addTextChangedListener(watcher);
         logoY.addTextChangedListener(watcher);
+
+        // Preview has explicit VIDEO and LOGO drag modes.
+        // ACTION_DOWN NEVER changes coordinates; only ACTION_MOVE does.
+        // Crop X/Y have one fixed value for the whole clip and all MV loops.
+        final boolean[] draggingLogo={false},draggingVideo={false};
+        final float[] dragStart={0f,0f};
+        final int[] originLogoXY={0,0};
+        final double[] originFrameXY={0.5,0.5};
         image.setOnTouchListener((view,event)->{
-            if(event.getActionMasked()!=MotionEvent.ACTION_DOWN&&
-               event.getActionMasked()!=MotionEvent.ACTION_MOVE)return false;
-            view.getParent().requestDisallowInterceptTouchEvent(true);
+            int action=event.getActionMasked();
             int pw=asp[0]==Aspect.H?640:360,ph=asp[0]==Aspect.H?360:640;
-            float scale=Math.min((float)view.getWidth()/pw,(float)view.getHeight()/ph);
-            float offX=(view.getWidth()-pw*scale)/2f;
-            float offY=(view.getHeight()-ph*scale)/2f;
-            float localX=(event.getX()-offX)/scale,localY=(event.getY()-offY)/scale;
+            float viewScale=Math.min((float)view.getWidth()/pw,(float)view.getHeight()/ph);
+            if(viewScale<=0)return false;
+            float offX=(view.getWidth()-pw*viewScale)/2f;
+            float offY=(view.getHeight()-ph*viewScale)/2f;
             int dw=Aspect.width(asp[0]),dh=Aspect.height(asp[0]);
-            int size=(int)(dw*numeric(logoSize,6)/100.0);
-            int newX=(int)Math.max(0,Math.min(dw-size,localX*dw/pw-size/2f));
-            int newY=(int)Math.max(0,Math.min(dh-size,localY*dh/ph-size/2f));
-            logoX.setText(Integer.toString(newX));
-            logoY.setText(Integer.toString(newY));
-            return true;
+            int size=(int)Math.round(dw*numeric(logoSize,6)/100.0);
+            if(action==MotionEvent.ACTION_DOWN){
+                if(event.getX()<offX||event.getX()>offX+pw*viewScale||
+                   event.getY()<offY||event.getY()>offY+ph*viewScale)return false;
+                draggingVideo[0]=false;draggingLogo[0]=false;
+                if(dragMode[0]==0){
+                    draggingVideo[0]=true;
+                    originFrameXY[0]=crop.getProgress()/1000.0;
+                    originFrameXY[1]=cropY.getProgress()/1000.0;
+                }else{
+                    if(logoPath.isEmpty()||logoPreviewCache==null)return false;
+                    int oldX=(int)numeric(logoX,0),oldY=(int)numeric(logoY,0);
+                    float left=offX+oldX*(float)pw/dw*viewScale;
+                    float top=offY+oldY*(float)ph/dh*viewScale;
+                    float side=size*(float)pw/dw*viewScale;
+                    float touchPad=Math.max(0f,(dp(44)-side)/2f);
+                    if(event.getX()<left-touchPad||event.getX()>left+side+touchPad||
+                       event.getY()<top-touchPad||event.getY()>top+side+touchPad)
+                        return false;
+                    draggingLogo[0]=true;
+                    originLogoXY[0]=oldX;originLogoXY[1]=oldY;
+                }
+                dragStart[0]=event.getX();dragStart[1]=event.getY();
+                view.getParent().requestDisallowInterceptTouchEvent(true);
+                return true;
+            }
+            if(action==MotionEvent.ACTION_MOVE&&draggingVideo[0]){
+                // A positive finger delta moves the image right/down in the preview.
+                // For a zoomed image the available offset range is negative.
+                CropGeometry.Placement g=CropGeometry.calculate(c.width,c.height,
+                    dw,dh,zoom.getProgress()+50,originFrameXY[0],originFrameXY[1]);
+                double dx=(event.getX()-dragStart[0])/viewScale*dw/pw;
+                double dy=(event.getY()-dragStart[1])/viewScale*dh/ph;
+                double x=g.freeX(dw)==0?originFrameXY[0]:
+                    CropGeometry.clamp(originFrameXY[0]+dx/g.freeX(dw));
+                double y=g.freeY(dh)==0?originFrameXY[1]:
+                    CropGeometry.clamp(originFrameXY[1]+dy/g.freeY(dh));
+                cropXInput.setText(Integer.toString((int)Math.round(x*100)));
+                cropYInput.setText(Integer.toString((int)Math.round(y*100)));
+                // Preserve precise slider position within the 0.1% grid.
+                crop.setProgress((int)Math.round(x*1000));
+                cropY.setProgress((int)Math.round(y*1000));
+                return true;
+            }
+            if(action==MotionEvent.ACTION_MOVE&&draggingLogo[0]){
+                float dx=(event.getX()-dragStart[0])/viewScale;
+                float dy=(event.getY()-dragStart[1])/viewScale;
+                int x=originLogoXY[0]+Math.round(dx*dw/pw);
+                int y=originLogoXY[1]+Math.round(dy*dh/ph);
+                x=Math.max(0,Math.min(dw-size,x));
+                y=Math.max(0,Math.min(dh-size,y));
+                logoX.setText(Integer.toString(x));
+                logoY.setText(Integer.toString(y));
+                return true;
+            }
+            if(action==MotionEvent.ACTION_UP||action==MotionEvent.ACTION_CANCEL){
+                boolean hadDrag=draggingLogo[0]||draggingVideo[0];
+                draggingLogo[0]=false;draggingVideo[0]=false;
+                view.getParent().requestDisallowInterceptTouchEvent(false);
+                return hadDrag;
+            }
+            return draggingLogo[0]||draggingVideo[0];
         });
         AlertDialog dlg=new AlertDialog.Builder(this)
             .setTitle("CHỈNH CLIP – XEM TRƯỚC THỰC")
-            .setView(scroll).setNegativeButton("Hủy",null)
+            .setView(root).setNegativeButton("Hủy",null)
             .setPositiveButton("LƯU CHỈNH SỬA",null).create();
         dlg.setOnShowListener(ignored->dlg.getButton(AlertDialog.BUTTON_POSITIVE)
             .setOnClickListener(v1->{
                 try{
                     saveFields.run();
                     double a=numeric(start,-1),b=numeric(end,-1),sp=numeric(speed,-1);
+                    // Avoid a false failure caused only by decimal rounding in UI.
+                    if(b>c.duration&&b-c.duration<=0.02)b=c.duration;
                     if(a<0||b>c.duration||b<=a||sp<0.2||sp>2||(b-a)/sp<=2.1)
-                        throw new Exception("Bắt đầu, kết thúc hoặc tốc độ không hợp lệ.");
+                        throw new Exception("Thời gian clip hoặc tốc độ không hợp lệ. "+
+                            "Thời lượng nguồn: "+String.format(Locale.US,"%.3f",c.duration)+
+                            " giây. Kiểm tra Bắt đầu / Kết thúc / Tốc độ.");
                     for(int ix=0;ix<2;ix++){
                         int dw=ix==0?1920:1080,dh=ix==0?1080:1920;
                         int side=(int)Math.round(dw*sizes[ix]/100);
@@ -773,7 +940,17 @@ public class MainActivity extends Activity {
                             xs[ix]+side>dw||ys[ix]+side>dh)
                             throw new Exception("Logo ngoài khung "+(ix==0?"16:9":"9:16"));
                     }
-                    c.start=a;c.end=b;c.speed=sp;c.cropX=crop.getProgress()/1000.;
+                    double xPct=numeric(cropXInput,Double.NaN);
+                    double yPct=numeric(cropYInput,Double.NaN);
+                    double scalePct=numeric(scaleInput,Double.NaN);
+                    if(!Double.isFinite(xPct)||xPct<0||xPct>100||
+                       !Double.isFinite(yPct)||yPct<0||yPct>100)
+                        throw new Exception("Tọa độ X/Y hình phải nằm trong khoảng 0–100%.");
+                    if(!Double.isFinite(scalePct)||scalePct<50||scalePct>180)
+                        throw new Exception("Scale hình gốc phải nằm trong khoảng 50–180%.");
+                    c.start=a;c.end=b;c.speed=sp;
+                    c.cropX=crop.getProgress()/1000.;
+                    c.cropY=cropY.getProgress()/1000.;
                     c.zoomPercent=zoom.getProgress()+50;
                     c.logoPctH=sizes[0];c.logoPctV=sizes[1];
                     c.logoXH=xs[0];c.logoYH=ys[0];c.logoXV=xs[1];c.logoYV=ys[1];
@@ -782,6 +959,18 @@ public class MainActivity extends Activity {
                     .setMessage(ex.getMessage()).setPositiveButton("Sửa lại",null).show();}
             }));
         dlg.show();
+        // Give the dialog an explicit bounded height so the weighted controls
+        // ScrollView has a REAL viewport and doesn't push the preview off screen.
+        // The LƯU / Hủy buttons are in the native footer outside this viewport.
+        Window dialogWindow=dlg.getWindow();
+        if(dialogWindow!=null){
+            int widthPixels=getResources().getDisplayMetrics().widthPixels;
+            int heightPixels=getResources().getDisplayMetrics().heightPixels;
+            dialogWindow.setLayout(Math.min(widthPixels-dp(12),dp(560)),
+                (int)(heightPixels*0.92f));
+            dialogWindow.setSoftInputMode(
+                WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE);
+        }
         // Read source frames asynchronously to keep editing UI responsive.
         worker.execute(()->{
             MediaMetadataRetriever mmr=new MediaMetadataRetriever();
@@ -790,8 +979,13 @@ public class MainActivity extends Activity {
                 for(int i=0;i<5;i++){
                     long micros=(long)(Math.max(0.01,Math.min(c.duration-0.02,
                         c.duration*(i*0.25)))*1_000_000L);
+                    // Preserve original source aspect ratio for faithful 9:16 preview.
+                    double frameScale=Math.min(768.0/Math.max(1,c.width),
+                                               768.0/Math.max(1,c.height));
+                    int frameW=Math.max(2,(int)Math.round(c.width*frameScale));
+                    int frameH=Math.max(2,(int)Math.round(c.height*frameScale));
                     Bitmap frame=mmr.getScaledFrameAtTime(
-                        micros,MediaMetadataRetriever.OPTION_CLOSEST,768,432);
+                        micros,MediaMetadataRetriever.OPTION_CLOSEST,frameW,frameH);
                     frames[i]=frame;
                     runOnUiThread(()->{if(dlg.isShowing())refresh[0].run();});
                 }
@@ -1199,6 +1393,7 @@ public class MainActivity extends Activity {
                 z.put("width",c.width);z.put("height",c.height);
                 z.put("start",c.start);z.put("end",c.end);z.put("speed",c.speed);
                 z.put("zoom",c.zoomPercent);z.put("cropX",c.cropX);
+                z.put("cropY",c.cropY);
                 z.put("logoPctH",c.logoPctH);z.put("logoPctV",c.logoPctV);
                 z.put("logoXH",c.logoXH);z.put("logoYH",c.logoYH);
                 z.put("logoXV",c.logoXV);z.put("logoYV",c.logoYV);
@@ -1236,6 +1431,7 @@ public class MainActivity extends Activity {
                 c.displayName=x.optString("displayName");c.start=x.optDouble("start",0);
                 c.end=x.optDouble("end",c.duration);c.speed=x.optDouble("speed",0.5);
                 c.zoomPercent=x.optInt("zoom",100);c.cropX=x.optDouble("cropX",0.5);
+                c.cropY=x.optDouble("cropY",0.5);
                 c.logoPctH=x.optDouble("logoPctH",5.0);c.logoPctV=x.optDouble("logoPctV",9.6);
                 c.logoXH=x.optInt("logoXH",1724);c.logoYH=x.optInt("logoYH",889);
                 c.logoXV=x.optInt("logoXV",946);c.logoYV=x.optInt("logoYV",1766);

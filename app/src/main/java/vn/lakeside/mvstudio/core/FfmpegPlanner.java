@@ -21,13 +21,10 @@ public final class FfmpegPlanner {
         int fw,fh,px,py,zoom;
         Geo(Clip c,int w,int h){
             zoom=c.zoomPercent;
-            if(zoom<50||zoom>180)throw new IllegalArgumentException("Zoom phải từ 50 đến 180%");
-            double factor=Math.max((double)w/c.width,(double)h/c.height)*zoom/100.;
-            fw=2*(int)Math.ceil(c.width*factor/2);fh=2*(int)Math.ceil(c.height*factor/2);
-            if(zoom>=100){
-                px=(int)Math.round((w-fw)*Math.min(1,Math.max(0,c.cropX)));
-                py=(int)Math.round((h-fh)*Math.min(1,Math.max(0,c.cropY)));
-            }else{px=(w-fw)/2;py=(h-fh)/2;}
+            CropGeometry.Placement placement=CropGeometry.calculate(
+                c.width,c.height,w,h,zoom,c.cropX,c.cropY);
+            fw=placement.width;fh=placement.height;
+            px=placement.x;py=placement.y;
         }
     }
     /**
