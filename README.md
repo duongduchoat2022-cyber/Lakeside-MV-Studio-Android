@@ -1,3 +1,16 @@
+# LAKESIDE MV STUDIO – Android V2.5.1 (sửa lỗi biên dịch)
+
+**Bản V2.5.1 sửa lỗi GitHub Actions `variable v is already defined` trong `MainActivity.java:1084`.**
+Không thay đổi chức năng logo, bàn phím, Preview, chọn cặp hay mã Windows V5.3.2.
+Xem `HOTFIX_ANDROID_V2_5_1.md` và `KET_QUA_KIEM_THU_V2_5_1.md`.
+
+**Trạng thái:** Nguồn đã sửa và kiểm tra trên máy host; **chưa có APK V2.5.1 được xác minh**.
+Để tạo APK, copy nội dung gói này vào repo GitHub (giữ `.git`), Commit/Push,
+GitHub Actions chạy và tải artifact `Lakeside-MV-Studio-Android-V2-5-1-debug-APK`.
+
+---
+## Nội dung/ lịch sử V2.5 giữ nguyên
+
 # LAKESIDE MV STUDIO – Android V2.5 (MÃ NGUỒN THỬ NGHIỆM)
 
 Ngày cập nhật: 12/12/2026. Tiếp tục trực tiếp từ mã Android V2.4, KHÔNG thay đổi Windows V5.3.2.

@@ -1,3 +1,15 @@
+# CẬP NHẬT ANDROID V2.5.1 – 12/12/2026
+
+- GitHub Actions V2.5 lỗi tại `MainActivity.java:1084`: tham số lambda `v`
+  khai báo trùng với nút `v` (9:16) ở cùng phương thức `clipDialog`.
+- Đã đổi thành `(focusedView,hasFocus)`. Không thay đổi nghiệp vụ.
+- Thêm `test_v25_java_compile_regression.py` biên dịch mẫu Java để kiểm tra xung đột tên biến.
+- Sửa test phiên bản để tránh khóa cứng `versionCode 7`; artifact đổi tên V2.5.1.
+- Trạng thái: đã qua kiểm tra host, **chưa xác minh APK Android trên thiết bị**.
+- Chỉ cần copy/push nguồn hotfix; không sửa BAT Windows V5.3.2.
+
+---
+
 # NHẬT KÝ KỸ THUẬT – LAKESIDE MV STUDIO
 ### Mốc mã nguồn tham chiếu
 **Windows V5.3.2**: `reference/LAKESIDE_MV_STUDIO_V5_3_2_WINDOWS_REFERENCE.bat`; SHA-256 `51e13918d53993e983ebba6f20c5530164b09cf860b092e01af81d527b40b7d0`.

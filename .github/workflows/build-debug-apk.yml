@@ -42,6 +42,7 @@ jobs:
           python3 -S tests/test_xy_scale_ui.py
           python3 -S tests/test_pair_selection_ui.py
           python3 -S tests/test_logo_keyboard_ui.py
+          python3 -S tests/test_v25_java_compile_regression.py
 
       - name: Build installable debug APK
         run: gradle --no-daemon --stacktrace :app:assembleDebug
@@ -54,7 +55,7 @@ jobs:
       - name: Upload APK
         uses: actions/upload-artifact@v4
         with:
-          name: Lakeside-MV-Studio-Android-V2-5-debug-APK
+          name: Lakeside-MV-Studio-Android-V2-5-1-debug-APK
           path: app/build/outputs/apk/debug/app-debug.apk
           if-no-files-found: error
           retention-days: 7

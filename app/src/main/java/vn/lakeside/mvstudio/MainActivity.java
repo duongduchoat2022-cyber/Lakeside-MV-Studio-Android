@@ -1081,7 +1081,7 @@ public class MainActivity extends Activity {
                 start,end,speed,cropXInput,cropYInput,scaleInput,logoSize,logoX,logoY
             };
             for(EditText field:numericFields){
-                field.setOnFocusChangeListener((v,hasFocus)->{
+                field.setOnFocusChangeListener((focusedView,hasFocus)->{
                     if(hasFocus){
                         scroll.postDelayed(()->revealEditorInput(scroll,field),110);
                         scroll.postDelayed(()->revealEditorInput(scroll,field),320);
