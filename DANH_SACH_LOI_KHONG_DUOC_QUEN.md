@@ -1,3 +1,18 @@
+# BỔ SUNG BẮT BUỘC V2.5.2
+
+- [x] Sửa mã nút ❮ Quay lại thành thanh cố định, có trên đủ các menu.
+- [x] Giữ nguyên vuốt Back theo yêu cầu, không tự sửa callback hệ thống.
+- [x] Quản lý / xóa MP3 và MP4 tại màn hình Ghép từng cặp và nơi nạp.
+- [x] Xóa từng file, toàn MP3, toàn MP4, hoặc toàn bộ hai loại; có xác nhận.
+- [x] Xóa MP4 không tự chuyển cặp sang MP4 khác.
+- [x] Xóa chỉ bản sao trong app, không xóa nguồn thật / MV đã xuất.
+- [ ] **Kiểm tra trên Xiaomi**: Back bấm được ở mọi menu, không mất dữ liệu.
+- [ ] **Kiểm tra trên Xiaomi**: xóa từng/hết, nạp lại và ghép cặp chính xác.
+- [ ] **QA MV thực tế sau nâng cấp**: xuất MP4, dung lượng, bitrate, hình,
+      tiếng, logo (không được suy từ lần chạy của V2.5.1).
+
+---
+
 # DANH SÁCH YÊU CẦU CẦN GIỮ NHẤT QUÁN – ANDROID
 
 Mức ưu tiên: **không được xuất APK chính thức cho anh trước khi xác nhận đủ QA**.

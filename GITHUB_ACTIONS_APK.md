@@ -1,3 +1,19 @@
+# CẬP NHẬT GITHUB ACTIONS – ANDROID V2.5.2
+
+- Lấy **toàn bộ nội dung gói nguồn V2.5.2** chép vào thư mục repository
+  `Lakeside-MV-Studio-Android`; **giữ nguyên `.git`**.
+- GitHub Desktop: `Commit to main` → `Push origin`.
+- GitHub → Actions → Workflow `Android debug APK (Android 10+, ARM64)`.
+- Sau dấu tích xanh Success → mục Artifacts, tải
+  `Lakeside-MV-Studio-Android-V2-5-2-debug-APK`; giải nén lấy `app-debug.apk`.
+- Nếu lỗi biên dịch, đọc dòng `error:` tại bước Build.
+- Nếu lỗi tải thư viện `HTTP 429`, có thể chạy lại failed jobs.
+- **Không tự báo thành công khi chỉ có Source ZIP hoặc GitHub Success**.
+  Phải cài và thử trên Xiaomi nút Back ở từng menu, xoá từng/hết, ghép lại,
+  xuất và phát MP4 thực tế.
+
+---
+
 # GitHub Actions – tạo APK Android V2.4
 
 Repository hiện có: `duongduchoat2022-cyber/Lakeside-MV-Studio-Android`.

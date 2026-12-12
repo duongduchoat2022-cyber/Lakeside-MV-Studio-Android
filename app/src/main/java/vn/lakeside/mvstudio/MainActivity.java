@@ -147,27 +147,45 @@ public class MainActivity extends Activity {
         return e;
     }
     private void toast(String s){runOnUiThread(()->Toast.makeText(this,s,Toast.LENGTH_LONG).show());}
+    /**
+     * V2.5.2: The toolbar (including the Back button) is OUTSIDE the ScrollView.
+     * Thus it remains visible, tappable, and does not compete with long menus.
+     * Android gesture Back keeps the existing navigateBack() callback unchanged.
+     */
     private void render(String target){
         screen=target;
-        ScrollView sv=new ScrollView(this);
-        sv.setFillViewport(true);
-        base=vertical();base.setPadding(dp(12),dp(14),dp(12),dp(12));
-        base.setBackgroundColor(0xfff5f8fd);sv.addView(base);
+        LinearLayout root=vertical();
+        root.setBackgroundColor(0xfff5f8fd);
         LinearLayout header=row();
+        header.setPadding(dp(12),dp(12),dp(12),dp(6));
         if(!target.equals("HOME")) {
-            Button back=btn("❮  Quay lại",this::navigateBack,false);
-            back.setTextSize(17);back.setTypeface(null,1);
+            // Do not use generic btn(): dedicated, always-active navigation control.
+            Button back=new Button(this);
+            back.setText("❮  Quay lại");
+            back.setAllCaps(false);
+            back.setTextColor(BLUE);
+            back.setTextSize(17);
+            back.setTypeface(null,1);
+            back.setBackground(bg(LIGHT,12));
             back.setContentDescription("Quay lại màn hình trước");
             back.setMinHeight(dp(56));
-            header.addView(back,new LinearLayout.LayoutParams(dp(124),dp(56)));
+            back.setOnClickListener(clicked -> navigateBack());
+            header.addView(back,new LinearLayout.LayoutParams(dp(132),dp(56)));
         }
         TextView title=text(target.equals("HOME")?"Lakeside MV Studio":
             target.equals("PAIRS")?"Ghép từng cặp MP3 – MP4":target.equals("MUSIC")?"Dựng một MV":target.equals("TIMELINE")?"Cắt clip & Timeline":
             target.equals("SHORT")?"Tạo Shorts":target.equals("CHOICE")?"Ghép theo lựa chọn":
-            target.equals("COLLECTION")?"Nối nhiều MV":target.equals("FILES")?"Thư viện":"Cài đặt",23,true);
+            target.equals("COLLECTION")?"Nối nhiều MV":target.equals("FILES")?"Thư viện":"Cài đặt",22,true);
         header.addView(title,new LinearLayout.LayoutParams(0,-2,1));
-        base.addView(header);
-        page=vertical();base.addView(page);
+        root.addView(header,new LinearLayout.LayoutParams(-1,-2));
+
+        ScrollView sv=new ScrollView(this);
+        sv.setFillViewport(true);
+        base=vertical();
+        base.setPadding(dp(12),dp(4),dp(12),dp(12));
+        sv.addView(base);
+        page=vertical();
+        base.addView(page);
         switch(target){
             case "PAIRS":showPairs();break;
             case "MUSIC":showMusic();break;
@@ -179,19 +197,25 @@ public class MainActivity extends Activity {
             case "SETTINGS":showSettings();break;
             default:showHome();
         }
+        root.addView(sv,new LinearLayout.LayoutParams(-1,0,1));
+        // Progress/status remain visible while the user scrolls.
+        LinearLayout footer=vertical();
+        footer.setPadding(dp(12),dp(2),dp(12),dp(8));
         status=text("Sẵn sàng · MP3 "+songs.size()+" · MP4 "+videos.size()
             +" · Collection "+collection.size(),12,false);
-        status.setTextColor(0xff4c6286);base.addView(status);
+        status.setTextColor(0xff4c6286);
+        footer.addView(status);
         if(working){
             exportProgress=new ProgressBar(this,null,android.R.attr.progressBarStyleHorizontal);
             exportProgress.setMax(100);exportProgress.setProgress(progressPercent);
-            base.addView(exportProgress,new LinearLayout.LayoutParams(-1,dp(18)));
+            footer.addView(exportProgress,new LinearLayout.LayoutParams(-1,dp(18)));
             exportProgressText=text(progressState,14,true);
-            base.addView(exportProgressText);
+            footer.addView(exportProgressText);
             Button cancel=btn("HỦY XUẤT",()->{ff.cancel();say("Đã gửi lệnh hủy, đang dọn file tạm");},false);
-            base.addView(cancel);
+            footer.addView(cancel);
         }
-        setContentView(sv);
+        root.addView(footer,new LinearLayout.LayoutParams(-1,-2));
+        setContentView(root);
     }
     private void say(String msg){runOnUiThread(()->{if(status!=null)status.setText(msg);});}
     private void showHome(){
@@ -205,7 +229,7 @@ public class MainActivity extends Activity {
         action("⑥  Chỉnh sửa clip",()->render("TIMELINE"));
         action("▤  Thư viện video đã xuất",()->render("FILES"));
         action("⚙  Cài đặt và kiểm tra FFmpeg",()->render("SETTINGS"));
-        small("Android V2.4 Alpha · Chọn từng cặp cần xuất. Lõi FFmpeg 9.0.2 cho Android.");
+        small("Android V2.5.2 Alpha · Chọn từng cặp cần xuất. Lõi FFmpeg 9.0.2 cho Android.");
     }
     private void openPicker(int code,String mime,boolean multi){
         Intent i=new Intent(Intent.ACTION_OPEN_DOCUMENT);
@@ -260,6 +284,120 @@ public class MainActivity extends Activity {
                 issue.isEmpty()?"":"\nCó lỗi:\n"+issue.substring(0,Math.min(300,issue.length()))));});
         });
     }
+    /**
+     * V2.5.2: A single source manager accessible immediately beside MP3/MP4
+     * import buttons in every editing mode, especially the main PAIRS screen.
+     * Input files are PRIVATE COPIES ingested with SAF. Gallery originals and
+     * published MV outputs must never be touched by these deletion actions.
+     */
+    private void deleteOwnedSourceCopy(String path){
+        try{
+            File source=new File(path).getCanonicalFile();
+            File allowed=storage.inputDir().getCanonicalFile();
+            if(!allowed.equals(source.getParentFile())){
+                android.util.Log.w("LKS","Từ chối xóa file ngoài thư mục nguồn: "+path);
+                return;
+            }
+            if(source.exists()&&!source.delete())
+                toast("Không xóa được bản sao tạm: "+source.getName());
+        }catch(Exception ex){
+            android.util.Log.e("LKS","Lỗi dọn file nguồn",ex);
+            toast("Không xóa được bản sao tạm. Hãy xem nhật ký.");
+        }
+    }
+    private void removeSongFromSources(Song song){
+        if(!SourceManagementPolicy.removeSong(song,songs,songPairs,selectedPairSongs))return;
+        deleteOwnedSourceCopy(song.path);
+        songIndex=Math.max(0,Math.min(songIndex,songs.size()-1));
+    }
+    private void removeClipFromSources(Clip clip){
+        if(!SourceManagementPolicy.removeClip(clip,videos,songPairs,selectedPaths))return;
+        deleteOwnedSourceCopy(clip.path);
+    }
+    private void confirmSourceRemoval(String title,String detail,Runnable removal,Dialog manageDialog){
+        if(working){toast("Không được xóa nguồn khi đang xuất MV.");return;}
+        new AlertDialog.Builder(this)
+            .setTitle(title)
+            .setMessage(detail+"\\n\\nChỉ xóa bản sao đã nạp trong ứng dụng; MP3/MP4 gốc và MV đã xuất vẫn giữ nguyên.")
+            .setNegativeButton("HỦY",null)
+            .setPositiveButton("XÓA",(d,w)->{
+                if(working){toast("Đang xuất MV, không thể xóa.");return;}
+                if(manageDialog!=null)manageDialog.dismiss();
+                removal.run();
+                persist();
+                render(screen);
+                if(manageDialog!=null)showManageSourcesDialog();
+            }).show();
+    }
+    private Button sourceManagerButton(){
+        return btn("🗑 QUẢN LÝ / XÓA MP3, MP4 ("+songs.size()+" nhạc · "+
+            videos.size()+" clip)",this::showManageSourcesDialog,false);
+    }
+    /** Dialog is scrollable; no navigating away from PAIRS is necessary. */
+    private void showManageSourcesDialog(){
+        if(working){toast("Đang xuất MV, chưa thể thay đổi danh sách nguồn.");return;}
+        LinearLayout body=vertical();
+        body.setPadding(dp(12),dp(6),dp(12),dp(12));
+        final AlertDialog[] manager={null};
+        TextView info=text("Xóa từng file hoặc xóa toàn bộ danh sách đã nạp.\\n"+
+            "Không xóa MP3/MP4 gốc hay video đã xuất.",14,false);
+        body.addView(info);
+        body.addView(text("NHẠC MP3 ("+songs.size()+")",17,true));
+        if(songs.isEmpty())body.addView(text("Chưa nạp MP3",13,false));
+        for(Song song:new ArrayList<>(songs)){
+            LinearLayout r=row();
+            TextView name=text(song.displayName,14,false);
+            name.setMaxLines(2);
+            name.setEllipsize(android.text.TextUtils.TruncateAt.END);
+            r.addView(name,new LinearLayout.LayoutParams(0,-2,1));
+            r.addView(btn("XÓA",()->confirmSourceRemoval(
+                "Xóa bài nhạc MP3?",song.displayName,
+                ()->removeSongFromSources(song),manager[0]),false),
+                new LinearLayout.LayoutParams(dp(76),dp(48)));
+            body.addView(r);
+        }
+        if(!songs.isEmpty())body.addView(btn("XÓA TẤT CẢ "+songs.size()+" MP3",()->
+            confirmSourceRemoval("Xóa toàn bộ MP3 đã nạp?",
+                "Danh sách "+songs.size()+" bài nhạc sẽ được làm trống.",
+                ()->{for(Song s:new ArrayList<>(songs))removeSongFromSources(s);},manager[0]),false));
+        body.addView(text("VIDEO MP4 ("+videos.size()+")",17,true));
+        if(videos.isEmpty())body.addView(text("Chưa nạp MP4",13,false));
+        for(Clip clip:new ArrayList<>(videos)){
+            LinearLayout r=row();
+            TextView name=text(clip.displayName,14,false);
+            name.setMaxLines(2);
+            name.setEllipsize(android.text.TextUtils.TruncateAt.END);
+            r.addView(name,new LinearLayout.LayoutParams(0,-2,1));
+            r.addView(btn("XÓA",()->confirmSourceRemoval(
+                "Xóa clip MP4?",clip.displayName,
+                ()->removeClipFromSources(clip),manager[0]),false),
+                new LinearLayout.LayoutParams(dp(76),dp(48)));
+            body.addView(r);
+        }
+        if(!videos.isEmpty())body.addView(btn("XÓA TẤT CẢ "+videos.size()+" MP4",()->
+            confirmSourceRemoval("Xóa toàn bộ MP4 đã nạp?",
+                "Danh sách "+videos.size()+" clip sẽ được làm trống.",
+                ()->{for(Clip c:new ArrayList<>(videos))removeClipFromSources(c);},manager[0]),false));
+        if(!songs.isEmpty()||!videos.isEmpty()){
+            body.addView(btn("XÓA CẢ MP3 VÀ MP4 ĐÃ NẠP",()->confirmSourceRemoval(
+                "Xóa toàn bộ MP3 và MP4?",
+                "Xóa "+songs.size()+" nhạc và "+videos.size()+" clip khỏi ứng dụng.",
+                ()->{
+                    for(Song s:new ArrayList<>(songs))removeSongFromSources(s);
+                    for(Clip c:new ArrayList<>(videos))removeClipFromSources(c);
+                },manager[0]),false));
+        }
+        ScrollView list=new ScrollView(this);
+        list.setFillViewport(false);
+        list.addView(body);
+        manager[0]=new AlertDialog.Builder(this)
+            .setTitle("QUẢN LÝ / XÓA NGUỒN MP3 – MP4")
+            .setView(list)
+            .setNegativeButton("ĐÓNG",null)
+            .create();
+        manager[0].show();
+    }
+
     private void inputSources(boolean showMusic,boolean showVideos){
         LinearLayout panel=vertical();
         panel.addView(text("Nguồn đầu vào",18,true));
@@ -267,6 +405,7 @@ public class MainActivity extends Activity {
         if(showVideos)panel.addView(btn("＋ Thêm MP4",()->openPicker(PICK_VIDEO,"video/*",true),false));
         panel.addView(btn("Logo PNG: "+(logoPath.isEmpty()?"Chưa chọn":new File(logoPath).getName()),
             ()->openPicker(PICK_LOGO,"image/png",false),false));
+        panel.addView(sourceManagerButton());
         section(panel);
         if(showMusic&&!songs.isEmpty()){
             label("Chọn bài nhạc");
@@ -284,12 +423,9 @@ public class MainActivity extends Activity {
             page.addView(spinner);
             page.addView(btn("XÓA MP3 ĐANG CHỌN",()->{
                 if(songs.isEmpty())return;
-                Song removed=songs.remove(Math.min(songIndex,songs.size()-1));
-                songPairs.remove(removed.path);
-                selectedPairSongs.remove(removed.path);
-                new File(removed.path).delete();
-                songIndex=Math.max(0,Math.min(songIndex,songs.size()-1));
-                persist();render(screen);
+                Song chosen=songs.get(Math.min(songIndex,songs.size()-1));
+                confirmSourceRemoval("Xóa MP3 đã chọn?",chosen.displayName,
+                    ()->removeSongFromSources(chosen),null);
             },false));
         }
         if(showVideos&&!videos.isEmpty()){
@@ -305,13 +441,9 @@ public class MainActivity extends Activity {
                 TextView name=text(c.displayName+"  ("+String.format(Locale.US,"%.1fs",c.duration)+")",13,false);
                 rr.addView(name,new LinearLayout.LayoutParams(0,-2,1));
                 rr.addView(btn("Sửa",()->clipDialog(c),false));
-                rr.addView(btn("×",()->{
-                    selectedPaths.remove(c.path);videos.remove(c);
-                    for(Map.Entry<String,String> e:songPairs.entrySet())
-                        if(c.path.equals(e.getValue()))e.setValue("");
-                    new File(c.path).delete();
-                    persist();render(screen);
-                },false));
+                rr.addView(btn("×",()->confirmSourceRemoval(
+                    "Xóa MP4 đã chọn?",c.displayName,
+                    ()->removeClipFromSources(c),null),false));
                 page.addView(rr);
             }
         }
@@ -372,6 +504,7 @@ public class MainActivity extends Activity {
         sources.addView(btn("＋ NẠP / THÊM MP4",()->openPicker(PICK_VIDEO,"video/*",true),false));
         sources.addView(btn("Logo gốc: "+(logoPath.isEmpty()?"CHƯA CHỌN":
             new File(logoPath).getName()),()->openPicker(PICK_LOGO,"image/png",false),false));
+        sources.addView(sourceManagerButton());
         section(sources);
         ensureDefaultPairs();
         TextView selectionSummary=text(pairCountLabel(),16,true);

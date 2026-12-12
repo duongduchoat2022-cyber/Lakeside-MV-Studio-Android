@@ -1,3 +1,28 @@
+# BẢN GHI CẬP NHẬT 12/12/2026 – ANDROID V2.5.2
+
+- Người dùng xác nhận V2.5.1 xuất được 1 MV 2:18 trong ~30 giây, ~175 MB,
+  hình và tiếng đầy đủ, logo đúng vị trí (chỉ báo cáo thực tế, bitrate chưa
+  đo trực tiếp).
+- Lỗi được báo: nút ❮ Quay lại chỉ hoạt động ở GHÉP MP3–MP4 THEO CẶP;
+  các mục còn lại không phản hồi khi bấm, trong khi vuốt Back hoạt động.
+- Lỗi tồn đọng: sau khi nạp MP3/MP4, cần xóa từng hoặc xóa toàn bộ ngay tại
+  nơi nạp, không bắt quay sang mục khác.
+- V2.5.2: Header cố định ngoài ScrollView, nút riêng trực tiếp gọi
+  `navigateBack()`. Callback cử chỉ vuốt và `NavigationPolicy` giữ nguyên.
+- V2.5.2: Quản lý nguồn ngay bên nút NẠP ở PAIRS và các màn nhập chung;
+  xác nhận cho xóa từng MP3/MP4 và xóa hết MP3, MP4 hoặc cả hai.
+  Dữ liệu cặp và dấu tích được cập nhật; khi xóa MP4, cặp thiếu không được
+  tự thay bằng clip khác. Chỉ xóa bản sao nguồn trong thư mục riêng của app.
+- Lệnh dựng MV, tốc độ 0,5×, X/Y/Scale, logo, FFmpeg, đường xuất và MediaStore
+  **không thay đổi**. Windows V5.3.2 cũng không thay đổi.
+- Kiểm thử mô phỏng được ghi trong `KET_QUA_KIEM_THU_ANDROID_V2_5_2.md`.
+- **Chưa kiểm tra APK V2.5.2 trên Xiaomi**. Sau khi GitHub build Success,
+  test Back của 8 menu, xóa từng/hết, ghép cặp lại và xuất 1 MV mới.
+- Hạn chế còn lại: không có bộ kiểm thử UI chạm Android hoặc SDK tại máy host.
+  Mã nguồn/kiểm thử mô phỏng không được coi là APK đã QA.
+
+---
+
 # CẬP NHẬT ANDROID V2.5.1 – 12/12/2026
 
 - GitHub Actions V2.5 lỗi tại `MainActivity.java:1084`: tham số lambda `v`
