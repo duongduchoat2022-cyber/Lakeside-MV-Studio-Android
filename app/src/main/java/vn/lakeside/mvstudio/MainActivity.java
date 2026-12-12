@@ -56,6 +56,8 @@ public class MainActivity extends Activity {
     private PhoneStorage storage;
     private final FfmpegExecutor ff=new FfmpegExecutor();
     private LinearLayout page,base;private TextView status;
+    /** Actual toolbar View, used in on-device navigation self-test. */
+    private Button toolbarBackControl;
     private String screen="HOME",logoPath="",lastSavedUri="";
     private int songIndex=0,ratioMode=0,choiceWhat=0,selectedCollection=0;
     private int shortSeconds=20,shortStart=0;
@@ -85,6 +87,20 @@ public class MainActivity extends Activity {
     @Override public void onBackPressed(){
         // Fallback for Android 10–12. The callback above handles Android 13+ gestures.
         navigateBack();
+    }
+    /**
+     * V2.5.3: Toolbar Back is an explicit action for EVERY top-level feature.
+     * All eight feature screens are entered from HOME. The Android system
+     * Back gesture remains handled by navigateBack() unchanged.
+     * Capture the render target in the listener, not the mutable screen field.
+     */
+    private void onToolbarBack(String visibleScreen){
+        android.util.Log.i("LKS_NAV", "Toolbar Back tapped: visible="+visibleScreen
+            +", current="+screen+", working="+working);
+        if(working){navigateBack();return;}
+        String destination=ToolbarNavigationPolicy.destination(visibleScreen);
+        if("EXIT_CONFIRM".equals(destination))navigateBack();
+        else render(destination);
     }
     private void navigateBack(){
         if(working){
@@ -154,12 +170,20 @@ public class MainActivity extends Activity {
      */
     private void render(String target){
         screen=target;
+        toolbarBackControl=null;
         LinearLayout root=vertical();
         root.setBackgroundColor(0xfff5f8fd);
         LinearLayout header=row();
         header.setPadding(dp(12),dp(12),dp(12),dp(6));
+        header.setBackgroundColor(0xfff5f8fd);
+        header.setElevation(dp(8));
         if(!target.equals("HOME")) {
-            // Do not use generic btn(): dedicated, always-active navigation control.
+            // Match the visible page, not the global mutable "screen" field.
+            // The whole header is tappable so slightly off-target taps still work.
+            View.OnClickListener toolbarBack=clicked -> onToolbarBack(target);
+            header.setClickable(true);
+            header.setContentDescription("Quay lại màn hình chính");
+            header.setOnClickListener(toolbarBack);
             Button back=new Button(this);
             back.setText("❮  Quay lại");
             back.setAllCaps(false);
@@ -167,9 +191,10 @@ public class MainActivity extends Activity {
             back.setTextSize(17);
             back.setTypeface(null,1);
             back.setBackground(bg(LIGHT,12));
-            back.setContentDescription("Quay lại màn hình trước");
-            back.setMinHeight(dp(56));
-            back.setOnClickListener(clicked -> navigateBack());
+            back.setContentDescription("Quay lại màn hình chính");
+            back.setMinimumHeight(dp(56));
+            back.setOnClickListener(toolbarBack);
+            toolbarBackControl=back;
             header.addView(back,new LinearLayout.LayoutParams(dp(132),dp(56)));
         }
         TextView title=text(target.equals("HOME")?"Lakeside MV Studio":
@@ -229,7 +254,7 @@ public class MainActivity extends Activity {
         action("⑥  Chỉnh sửa clip",()->render("TIMELINE"));
         action("▤  Thư viện video đã xuất",()->render("FILES"));
         action("⚙  Cài đặt và kiểm tra FFmpeg",()->render("SETTINGS"));
-        small("Android V2.5.2 Alpha · Chọn từng cặp cần xuất. Lõi FFmpeg 9.0.2 cho Android.");
+        small("Android V2.5.3 Alpha · Chọn từng cặp cần xuất. Lõi FFmpeg 9.0.2 cho Android.");
     }
     private void openPicker(int code,String mime,boolean multi){
         Intent i=new Intent(Intent.ACTION_OPEN_DOCUMENT);
@@ -1319,7 +1344,43 @@ public class MainActivity extends Activity {
         }catch(Exception ex){small("Không đọc được thư viện video: "+ex.getMessage());}
         if(found==0)small("Chưa có MP4 nào được lưu thành công trong thư mục này.");
     }
+    /**
+     * Runs on the real Android UI thread, using the ACTUAL Back buttons rendered
+     * on each feature screen. This is an on-device programmatic click smoke-test,
+     * not a substitute for finger-touch testing or Android instrumentation.
+     */
+    private void runToolbarBackSelfTest(){
+        if(working){toast("Đang xuất MV, chưa thể kiểm tra điều hướng.");return;}
+        String restore=screen;
+        String[] features={"PAIRS","MUSIC","CHOICE","COLLECTION","SHORT",
+            "TIMELINE","FILES","SETTINGS"};
+        StringBuilder result=new StringBuilder();
+        int passed=0;
+        for(String feature:features){
+            try{
+                render(feature);
+                Button tested=toolbarBackControl;
+                boolean clicked=tested!=null&&tested.performClick();
+                boolean ok=clicked&&"HOME".equals(screen);
+                if(ok)passed++;
+                else result.append(feature).append(": KHÔNG quay về HOME\n");
+            }catch(Exception ex){
+                result.append(feature).append(": ").append(ex.getClass().getSimpleName())
+                    .append(" - ").append(ex.getMessage()).append("\n");
+            }
+        }
+        render(restore);
+        String details=result.length()==0?"Cả 8 nút đều gọi được lệnh quay về Trang chủ.":
+            result.toString();
+        new AlertDialog.Builder(this)
+            .setTitle("Kiểm tra nút Quay lại: "+passed+"/8")
+            .setMessage(details+"\n\nĐây là kiểm thử nhấn nút bằng phần mềm trên chính điện thoại. "
+                +"Anh vẫn cần thử chạm nút Back bằng tay ở các menu.")
+            .setPositiveButton("Đóng",null).show();
+    }
     private void showSettings(){
+        label("Kiểm tra điều hướng");
+        action("TỰ KIỂM TRA NÚT BACK CỦA 8 MENU",()->runToolbarBackSelfTest());
         label("Kiểm tra bộ xử lý");
         small("FFmpegKitNext 9.0.2 · ARM64 · libx264 · xfade/acrossfade.");
         action("KIỂM TRA FFmpeg TRÊN MÁY",()->{

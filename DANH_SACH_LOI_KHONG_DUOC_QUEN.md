@@ -1,3 +1,19 @@
+# V2.5.3 – LỖI BẮT BUỘC KIỂM CHỨNG TRÊN MÁY THẬT
+
+- [x] Mã toolbar Back gọi listener theo từng màn hình thay vì trạng thái chung.
+- [x] Thêm thao tác tự kiểm tra `performClick` trên điện thoại từ Cài đặt.
+- [x] Giữ cử chỉ vuốt Back hiện hoạt động tốt (không sửa).
+- [x] Giữ quản lý/xóa nguồn MP3 MP4 từ V2.5.2.
+- [ ] GitHub Actions build APK V2.5.3.
+- [ ] BẤM TAY Back ở cả 8 màn hình trên Xiaomi, mỗi màn hình phải về HOME.
+- [ ] Chạy nút tự kiểm tra Back trong Cài đặt, đọc số đạt 8/8.
+- [ ] Xóa MP3/MP4 theo từng file và toàn bộ, xác nhận file gốc không bị ảnh hưởng.
+- [ ] Xuất 1 cặp, kiểm MP4 đã lưu mở được, đủ hình/tiếng/logo, bitrate.
+
+**Bài kiểm tra trên máy host không thay thế được các ô chưa xác nhận trên Xiaomi.**
+
+---
+
 # BỔ SUNG BẮT BUỘC V2.5.2
 
 - [x] Sửa mã nút ❮ Quay lại thành thanh cố định, có trên đủ các menu.

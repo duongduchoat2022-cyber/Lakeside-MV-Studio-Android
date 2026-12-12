@@ -1,3 +1,31 @@
+# LAKESIDE MV STUDIO – Android V2.5.3 (BẢN SỬA NÚT BACK)
+
+**Ngày 12/12/2026.** Kế thừa chính xác mã nguồn V2.5.2 và giữ lại toàn bộ chức năng xóa nguồn MP3/MP4. **Không sửa Windows V5.3.2.**
+
+## Phản ánh từ điện thoại Xiaomi
+- Người dùng xác nhận V2.5.2: **nút Back chỉ hoạt động ở GHÉP MP3 – MP4 THEO TỪNG CẶP**; các menu khác bấm nút không quay lại.
+- **Vuốt Back của hệ thống Android vẫn hoạt động tốt: KHÔNG thay đổi cơ chế vuốt.**
+- Các kiểm thử V2.5.2 chỉ kiểm tra chuỗi mã Java và đích NavigationPolicy; không phát sự kiện click lên Android View thực tế. Vì thế câu khẳng định "Back hoạt động mọi menu" là **chưa được xác minh**, và kết quả thực tế đã phủ định nó.
+- Mã V2.5.2 có cùng listener `navigateBack()` ở mọi nút; **chưa chứng minh được nguyên nhân chính xác vì sao chỉ PAIRS nhận lần bấm** từ báo cáo hiện có. Không được đoán là máy yếu hay người dùng bấm sai.
+
+## Sửa mã V2.5.3
+- Nút Back trên thanh tiêu đề được gắn **listener theo đúng tên màn hình đang hiển thị** (closure `target`), không phụ thuộc vào trường `screen` có thể bị cập nhật bởi tiến trình bất đồng bộ.
+- Vùng chạm gồm cả nút Back và thanh tiêu đề cố định, không bị `ScrollView` cuộn đi; đặt elevation để thanh điều hướng nằm trước nội dung.
+- Từ **cả tám màn hình chức năng**: PAIRS, MUSIC, CHOICE, COLLECTION, SHORT, TIMELINE, FILES, SETTINGS, nút Back chuyển trực tiếp về HOME.
+- **System Back / vuốt Back không thay đổi:** vẫn gọi `navigateBack()` và chính sách `NavigationPolicy` cũ.
+- Có thêm tùy chọn **Cài đặt → TỰ KIỂM TRA NÚT BACK CỦA 8 MENU**: trên điện thoại thực, tạo từng màn hình, gọi `performClick()` trên nút Back thật và kiểm tra trạng thái HOME. Chú ý: `performClick()` vẫn không chứng minh ngón tay chạm đúng hay không, cần thử thêm thao tác tay.
+- Nhật ký nội bộ `Log.i("LKS_NAV", ...)` ghi nhận sự kiện nút Back đã nhận.
+- Không thay đổi FfmpegExecutor, FfmpegPlanner, PhoneStorage, cơ chế xuất 0,5×/10Mbps hay logic xóa nguồn.
+
+## Kết quả kiểm thử và giới hạn
+- Kiểm tra lõi Java và nguồn giao diện đã đạt, xem `KET_QUA_KIEM_THU_ANDROID_V2_5_3.md`.
+- **CHƯA BIÊN DỊCH APK V2.5.3 TRÊN GITHUB ACTIONS; CHƯA CHẠY TƯƠNG TÁC BẤM TAY TRÊN XIAOMI.**
+- Không kết luận nút đã hoạt động trên điện thoại trước khi anh xác nhận đủ 8 menu.
+- Tiêu chí nghiệm thu: bấm nút Back bằng ngón tay trong cả 8 menu phải về HOME; vuốt Back vẫn như V2.5.2; quản lý/xóa MP3 MP4 không bị ảnh hưởng; xuất 1 cặp phải đạt QA file thật.
+
+
+---
+
 # LAKESIDE MV STUDIO – ANDROID V2.5.2 (SOURCE / THỬ NGHIỆM)
 
 Phiên bản này kế thừa nguyên vẹn phần dựng MV/FFmpeg đã chạy thực tế ở V2.5.1.

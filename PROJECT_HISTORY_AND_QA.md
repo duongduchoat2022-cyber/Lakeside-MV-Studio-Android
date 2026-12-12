@@ -1,3 +1,15 @@
+# BẢN GHI V2.5.3 – 12/12/2026
+
+Phản hồi thực tế Xiaomi: V2.5.2 vẫn chỉ bấm Back được tại PAIRS. Vuốt Back chạy tốt. Phải phân biệt kiểm thử chuỗi source với click Android View thật: các bài kiểm tra cũ KHÔNG đủ xác nhận.
+
+**Thay đổi:** toolbar Back trong mỗi menu có listener nắm tên màn hình đang hiển thị; mở rộng vùng chạm cả header; thêm tự kiểm tra `performClick()` đủ 8 menu ngay trên thiết bị trong Cài đặt. Giữ nguyên callback vuốt Android, các bộ xử lý MV/FFmpeg và quản lý nguồn MP3/MP4 V2.5.2.
+
+**Không biết chắc nguyên nhân gốc hiện tượng chỉ PAIRS hoạt động** nếu chưa có log sự kiện hoặc kiểm thử click trên Xiaomi. Không được tuyên bố đã chữa xong trên máy thật chỉ từ unit test.
+
+**Bước tiếp theo:** GitHub Actions build APK → cài vào Xiaomi → tự kiểm tra 8 menu → bấm bằng tay từng menu → thử xóa nguồn và xuất 1 MV.
+
+---
+
 # BẢN GHI CẬP NHẬT 12/12/2026 – ANDROID V2.5.2
 
 - Người dùng xác nhận V2.5.1 xuất được 1 MV 2:18 trong ~30 giây, ~175 MB,
